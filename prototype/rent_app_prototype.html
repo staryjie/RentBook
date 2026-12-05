@@ -146,6 +146,11 @@ textarea.field{width:100%;padding:12px 14px;border-radius:12px;border:1px solid 
 /* 弹窗定位修正：默认隐藏，显示时定位到手机底部、盖过遮罩 */
 .sheet{display:none;position:absolute;left:0;right:0;bottom:0;z-index:51}
 .sheet.sheet-open{display:block;animation:sheetup .25s ease}
+/* 截图模式：只保留壳内屏幕（弹窗仍走正常 sheet-open 浮层展示），等比导出用 */
+.shot-mode body{padding:0;justify-content:flex-start;align-items:flex-start}
+.shot-mode .phone{transform:none!important;border:none;border-radius:0;box-shadow:none;height:844px;width:390px;margin:0}
+.shot-mode .proto-banner{display:none}
+.shot-mode .stage{min-height:844px}
 </style>
 </head>
 <body>
@@ -626,7 +631,7 @@ textarea.field{width:100%;padding:12px 14px;border-radius:12px;border:1px solid 
       <div class="mask" id="mask" onclick="closeSheet()"></div>
 
       <!-- 标记已交 -->
-      <div class="sheet" id="sh-pay">
+      <div class="sheet" id="sh-pay" data-screen="s-bill">
         <div class="grip"></div>
         <div class="sh-title">标记已交<small>11月账单 · 应付 ¥2,712.9</small></div>
         <div class="sh-body">
@@ -691,7 +696,7 @@ textarea.field{width:100%;padding:12px 14px;border-radius:12px;border:1px solid 
       </div>
 
       <!-- 账单筛选 -->
-      <div class="sheet" id="sh-filter">
+      <div class="sheet" id="sh-filter" data-screen="s-bills">
         <div class="grip"></div>
         <div class="sh-title">筛选账单</div>
         <div class="sh-body">
@@ -713,7 +718,7 @@ textarea.field{width:100%;padding:12px 14px;border-radius:12px;border:1px solid 
       </div>
 
       <!-- 分享 -->
-      <div class="sheet" id="sh-share">
+      <div class="sheet" id="sh-share" data-screen="s-bill">
         <div class="grip"></div>
         <div class="sh-title">分享月账单</div>
         <div class="sh-body">
@@ -918,7 +923,7 @@ textarea.field{width:100%;padding:12px 14px;border-radius:12px;border:1px solid 
       </div>
 
       <!-- 添加室友 -->
-      <div class="sheet" id="sh-addroommate">
+      <div class="sheet" id="sh-addroommate" data-screen="s-roommates">
         <div class="grip"></div>
         <div class="sh-title">添加室友<small>合租请根据实际情况手动添加</small></div>
         <div class="sh-body">
@@ -1128,6 +1133,26 @@ function previewGen(){
   showSheet('sh-gen');
 }
 renderBills();
+/* ==== hash 深链：支持 #s-xxx（屏幕）与 #sheet-xxx（打开后弹窗），并支持 URL 参数 shot=1（截图模式：隐藏手机壳外框、屏幕全亮不透明） ==== */
+function applyHash(){
+  const h=location.hash.replace('#','');
+  if(!h)return;
+  if(h.startsWith('sheet-')){
+    const sid='sh-'+h.slice(6);
+    const scr=document.getElementById(sid)?.dataset.screen;
+    if(scr)show(scr);
+    showSheet(sid);
+  }else if(document.getElementById(h)){
+    show(h);
+    const t={'s-home':0,'s-bills':1,'s-stats':2,'s-me':3}[h];
+    if(t!==undefined)document.querySelectorAll('.tab').forEach((b,i)=>b.classList.toggle('on',i===t));
+  }
+}
+(function(){
+  const p=new URLSearchParams(location.search);
+  if(p.get('shot')==='1')document.documentElement.classList.add('shot-mode');
+  window.addEventListener('hashchange',applyHash);applyHash();
+})();
 </script>
 </body>
 </html>
