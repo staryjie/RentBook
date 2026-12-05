@@ -1,0 +1,452 @@
+/// 账单业务层 —— 账期生成 / 账单生成 / 状态流转 / 补录重算（DESIGN.md §2.3）
+///
+/// 状态机：period generated=false 时 UI 显示「未计费」占位（不落 bills 表）；
+/// generateBill 后 status=pending → markPaid → paid；pending 且过期由视图层换算为 overdue 展示。
+///
+/// 约定：
+/// * 金额整型「分」；水电费 = 用量 × 单价，四舍五入到分
+/// * 调价不回溯：按账期起点日匹配 price_history（billing_engine.matchPrice）
+/// * 非整月折算：账期天数 < 30 时房租 × 天数 ÷ 30（分母固定 30）
+/// * 补录/修正抄表 → 重算当期账单（update，不重复计费）
+library;
+
+import 'package:drift/drift.dart';
+
+import 'app_database.dart';
+import '../domain/billing_engine.dart';
+
+/// 账单 + 账期 + 合同标题的视图模型（列表/详情共用）
+class BillView {
+  BillView({
+    required this.bill,
+    required this.periodStart,
+    required this.periodEnd,
+    required this.dueDate,
+    required this.contractTitle,
+  });
+
+  final Bill bill;
+  final DateTime periodStart;
+  final DateTime periodEnd;
+  final DateTime dueDate;
+  final String contractTitle;
+
+  /// 展示状态：pending 且已过交租日 → overdue（不回写数据库）
+  BillDbStatus get displayStatus {
+    if (bill.status == BillDbStatus.pending &&
+        dayStart(dueDate).isBefore(dayStart(DateTime.now()))) {
+      return BillDbStatus.overdue;
+    }
+    return bill.status;
+  }
+
+  /// 明细合计（不含调整项）
+  int get subtotalCents =>
+      bill.rentCents + bill.waterCents + bill.elecCents + bill.fixedCents;
+}
+
+/// 账单业务仓库（持有 AppDatabase，不继承——避免触发默认文件库初始化）
+class BillingRepository {
+  BillingRepository(this._db);
+
+  final AppDatabase _db;
+
+  /// 合同 → 价格历史快照（currentUnitPrice 的内存缓存，loadPrices 填充）
+  final Map<int, List<PriceSnapshot>> _priceCache = {};
+
+  /// 预载某合同的价格历史进内存缓存（录读数页打开时调用）
+  Future<void> loadPrices(int contractId) async {
+    final rows = await (_db.select(_db.priceHistory)
+          ..where((t) => t.contractId.equals(contractId)))
+        .get();
+    _priceCache[contractId] = rows
+        .map((r) => PriceSnapshot(
+              rentCents: r.monthlyRentCents,
+              waterUnitPrice: r.waterUnitPrice,
+              elecUnitPrice: r.elecUnitPrice,
+              effectiveFrom: r.effectiveFrom,
+            ))
+        .toList();
+  }
+
+  // ============ 账期 ============
+
+  /// 幂等生成缺失账期（到期日 <= today + [lookAheadDays]），返回新增条数
+  ///
+  /// 以 dueDate 判重：已有同 dueDate 账期则跳过。
+  Future<int> ensurePeriods(int contractId, {int lookAheadDays = 35}) async {
+    final contract = await (_db.select(_db.contracts)
+          ..where((t) => t.id.equals(contractId)))
+        .getSingleOrNull();
+    if (contract == null || contract.status == ContractDbStatus.ended) return 0;
+
+    final periods = buildPeriods(
+      startDate: contract.startDate,
+      endDate: contract.endDate,
+      paymentDay: contract.paymentDay,
+      today: dayStart(DateTime.now()),
+      lookAheadDays: lookAheadDays,
+    );
+
+    final existing = await (_db.select(_db.billingPeriods)
+          ..where((t) => t.contractId.equals(contractId)))
+        .get();
+    final knownDue = existing.map((p) => dayStart(p.dueDate)).toSet();
+
+    var created = 0;
+    for (final pr in periods) {
+      if (knownDue.contains(dayStart(pr.dueDate))) continue;
+      await _db.into(_db.billingPeriods).insert(BillingPeriodsCompanion.insert(
+            contractId: contractId,
+            periodStart: pr.periodStart,
+            periodEnd: pr.periodEnd,
+            dueDate: pr.dueDate,
+          ));
+      created++;
+    }
+    return created;
+  }
+
+  /// 当前账期（today ∈ [periodStart, periodEnd]），无则取最近的未来账期
+  Future<BillingPeriod?> currentPeriod(int contractId) async {
+    final now = DateTime.now();
+    final all = await (_db.select(_db.billingPeriods)
+          ..where((t) => t.contractId.equals(contractId))
+          ..orderBy([(t) => OrderingTerm.asc(t.periodStart)]))
+        .get();
+    for (final p in all) {
+      if (!now.isBefore(p.periodStart) && !now.isAfter(p.periodEnd)) return p;
+    }
+    // 不在任何账期内（如刚创建、账期未到）：取第一个未来账期
+    for (final p in all) {
+      if (p.periodStart.isAfter(now)) return p;
+    }
+    return null;
+  }
+
+  // ============ 账单生成 ============
+
+  /// 为账期生成账单（幂等：已有则重算更新），返回账单 id
+  ///
+  /// * 房租：按账期起点日匹配价格；账期天数 < 30 按天数折算
+  /// * 水电：取 readingDate ∈ [periodStart, periodEnd] 的最近一条抄表，无则 0
+  /// * 固定项：effectiveFrom <= periodStart 且 active 的合计
+  Future<int> generateBill(int periodId) async {
+    final period = await (_db.select(_db.billingPeriods)
+          ..where((t) => t.id.equals(periodId)))
+        .getSingle();
+    final contract = await (_db.select(_db.contracts)
+          ..where((t) => t.id.equals(period.contractId)))
+        .getSingle();
+
+    // 1. 价格匹配（调价不回溯）
+    final history = await (_db.select(_db.priceHistory)
+          ..where((t) => t.contractId.equals(period.contractId)))
+        .get();
+    final price = matchPrice(
+      history: history
+          .map((h) => PriceSnapshot(
+                rentCents: h.monthlyRentCents,
+                waterUnitPrice: h.waterUnitPrice,
+                elecUnitPrice: h.elecUnitPrice,
+                effectiveFrom: h.effectiveFrom,
+              ))
+          .toList(),
+      periodStart: period.periodStart,
+      fallback: PeriodPrice(
+        rentCents: contract.monthlyRentCents,
+        waterUnitPrice: 0,
+        elecUnitPrice: 0,
+      ),
+    );
+
+    // 2. 房租（非整月折算，分母固定 30）
+    final days = period.periodEnd.difference(period.periodStart).inDays + 1;
+    final rentCents = prorateRentCents(monthlyRentCents: price.rentCents, days: days);
+
+    // 3. 水电（账期内最近一条抄表）；单价「元」→「分」乘 100 保留精度
+    final water =
+        await _meterInPeriod(period.contractId, MeterKind.water, period);
+    final elec =
+        await _meterInPeriod(period.contractId, MeterKind.electricity, period);
+    final waterCents = water == null
+        ? 0
+        : ((water.reading - water.previousReading) * price.waterUnitPrice * 100)
+            .round();
+    final elecCents = elec == null
+        ? 0
+        : ((elec.reading - elec.previousReading) * price.elecUnitPrice * 100)
+            .round();
+
+    // 4. 固定项（已启用 + 已生效）
+    final fees = await (_db.select(_db.fixedFees)
+          ..where((t) =>
+              t.contractId.equals(period.contractId) & t.active.equals(true)))
+        .get();
+    final fixedCents = fees
+        .where((f) => !dayStart(f.effectiveFrom).isAfter(dayStart(period.periodStart)))
+        .fold(0, (sum, f) => sum + f.amountCents);
+
+    final total = rentCents + waterCents + elecCents + fixedCents; // adjust 由调整接口维护
+
+    // 5. 幂等 upsert
+    final existingBill = await (_db.select(_db.bills)
+          ..where((t) => t.periodId.equals(periodId)))
+        .getSingleOrNull();
+
+    if (existingBill == null) {
+      final id = await _db.into(_db.bills).insert(BillsCompanion.insert(
+            contractId: period.contractId,
+            periodId: periodId,
+            rentCents: rentCents,
+            waterCents: Value(waterCents),
+            elecCents: Value(elecCents),
+            fixedCents: Value(fixedCents),
+            totalCents: total,
+            status: BillDbStatus.pending,
+          ));
+      await (_db.update(_db.billingPeriods)..where((t) => t.id.equals(periodId)))
+          .write(const BillingPeriodsCompanion(generated: Value(true)));
+      return id;
+    }
+
+    // 重算：保留 status/adjustCents/payMethod 等用户数据
+    await (_db.update(_db.bills)..where((t) => t.id.equals(existingBill.id))).write(
+      BillsCompanion(
+        rentCents: Value(rentCents),
+        waterCents: Value(waterCents),
+        elecCents: Value(elecCents),
+        fixedCents: Value(fixedCents),
+        totalCents: Value(total + existingBill.adjustCents),
+      ),
+    );
+    await (_db.update(_db.billingPeriods)..where((t) => t.id.equals(periodId)))
+        .write(const BillingPeriodsCompanion(generated: Value(true)));
+    return existingBill.id;
+  }
+
+  /// 账期内最近一条指定类型抄表
+  Future<MeterEvent?> _meterInPeriod(
+      int contractId, MeterKind kind, BillingPeriod period) async {
+    final rows = await (_db.select(_db.meterEvents)
+          ..where((t) =>
+              t.contractId.equals(contractId) &
+              t.kind.equalsValue(kind) &
+              t.readingDate.isBetweenValues(period.periodStart, period.periodEnd))
+          ..orderBy([(t) => OrderingTerm.desc(t.readingDate)]))
+        .get();
+    return rows.isEmpty ? null : rows.first;
+  }
+
+  // ============ 抄表 ============
+
+  /// 录入抄表（水/电），并重算覆盖当期的账单；返回 meter_event id
+  ///
+  /// 校验：新读数 < 上期读数 → 抛 [ArgumentError]（换表用 newMeterBase 语义，另行处理）。
+  Future<int> recordMeterEvent({
+    required int contractId,
+    required MeterKind kind,
+    required double reading,
+    required double previousReading,
+    double? newMeterBase,
+    DateTime? readingDate,
+    String? photoPath,
+    String? note,
+  }) async {
+    if (reading < previousReading && newMeterBase == null) {
+      throw ArgumentError('新读数小于上期读数（如换表请提供新表底数）');
+    }
+    final date = dayStart(readingDate ?? DateTime.now());
+    final id = await _db.into(_db.meterEvents).insert(MeterEventsCompanion.insert(
+          contractId: contractId,
+          kind: kind,
+          reading: reading,
+          previousReading: previousReading,
+          newMeterBase: Value(newMeterBase),
+          readingDate: date,
+          photoPath: Value(photoPath),
+          note: Value(note),
+        ));
+    await recalcCurrentBill(contractId);
+    return id;
+  }
+
+  /// 重算当期账单（补录/修正入口；无已生成账单时为 no-op）
+  Future<void> recalcCurrentBill(int contractId) async {
+    final period = await currentPeriod(contractId);
+    if (period == null) return;
+    final bill = await (_db.select(_db.bills)
+          ..where((t) => t.periodId.equals(period.id)))
+        .getSingleOrNull();
+    if (bill == null) return; // 未生成过账单 → 留给 generateBill
+    await generateBill(period.id);
+  }
+
+  // ============ 查询 ============
+
+  /// 账单列表（联账期+合同标题），可选按合同/状态过滤，交租日倒序
+  Stream<List<BillView>> watchBills({int? contractId, List<BillDbStatus>? statuses}) {
+    final query = _db.select(_db.bills).join([
+      innerJoin(_db.billingPeriods, _db.billingPeriods.id.equalsExp(_db.bills.periodId)),
+      innerJoin(_db.contracts, _db.contracts.id.equalsExp(_db.bills.contractId)),
+    ]);
+    if (contractId != null) {
+      query.where(_db.bills.contractId.equals(contractId));
+    }
+    if (statuses != null && statuses.isNotEmpty) {
+      // overdue 是展示态（pending+过期），数据库层只存 upcoming/pending/paid
+      final dbStatuses = statuses.toSet()..remove(BillDbStatus.overdue);
+      final wantOverdue = statuses.contains(BillDbStatus.overdue);
+      if (dbStatuses.isEmpty && !wantOverdue) return const Stream.empty();
+      final exprs = <Expression<bool>>[
+        if (dbStatuses.isNotEmpty)
+          _db.bills.status.isIn(dbStatuses.map((s) => s.name).toList()),
+        if (wantOverdue)
+          _db.bills.status.equals(BillDbStatus.pending.name) &
+              _db.billingPeriods.dueDate.isSmallerThanValue(dayStart(DateTime.now())),
+      ];
+      query.where(exprs.reduce((a, b) => a | b));
+    }
+    query.orderBy([OrderingTerm.desc(_db.billingPeriods.dueDate)]);
+
+    return query
+        .watch()
+        .map((rows) => rows.map((r) {
+              final bill = r.readTable(_db.bills);
+              final period = r.readTable(_db.billingPeriods);
+              final contract = r.readTable(_db.contracts);
+              return BillView(
+                bill: bill,
+                periodStart: period.periodStart,
+                periodEnd: period.periodEnd,
+                dueDate: period.dueDate,
+                contractTitle: contract.title,
+              );
+            }).toList());
+  }
+
+  /// 账单详情（含账期）
+  Future<BillView?> getBillView(int billId) async {
+    final row = await (_db.select(_db.bills).join([
+      innerJoin(_db.billingPeriods, _db.billingPeriods.id.equalsExp(_db.bills.periodId)),
+      innerJoin(_db.contracts, _db.contracts.id.equalsExp(_db.bills.contractId)),
+    ])..where(_db.bills.id.equals(billId)))
+        .getSingleOrNull();
+    if (row == null) return null;
+    final bill = row.readTable(_db.bills);
+    final period = row.readTable(_db.billingPeriods);
+    final contract = row.readTable(_db.contracts);
+    return BillView(
+      bill: bill,
+      periodStart: period.periodStart,
+      periodEnd: period.periodEnd,
+      dueDate: period.dueDate,
+      contractTitle: contract.title,
+    );
+  }
+
+  /// 按账期取已生成账单（无则 null）
+  Future<BillView?> getBillViewByPeriod(int periodId) async {
+    final row = await (_db.select(_db.bills).join([
+      innerJoin(_db.billingPeriods, _db.billingPeriods.id.equalsExp(_db.bills.periodId)),
+      innerJoin(_db.contracts, _db.contracts.id.equalsExp(_db.bills.contractId)),
+    ])..where(_db.bills.periodId.equals(periodId)))
+        .getSingleOrNull();
+    if (row == null) return null;
+    final bill = row.readTable(_db.bills);
+    final period = row.readTable(_db.billingPeriods);
+    final contract = row.readTable(_db.contracts);
+    return BillView(
+      bill: bill,
+      periodStart: period.periodStart,
+      periodEnd: period.periodEnd,
+      dueDate: period.dueDate,
+      contractTitle: contract.title,
+    );
+  }
+
+  /// 账单对应的抄表记录（水/电各一条）
+  Future<List<MeterEvent>> billMeters(BillView view) {
+    return (_db.select(_db.meterEvents)
+          ..where((t) =>
+              t.contractId.equals(view.bill.contractId) &
+              t.readingDate.isBetweenValues(view.periodStart, view.periodEnd))
+          ..orderBy([(t) => OrderingTerm.asc(t.kind)]))
+        .get();
+  }
+
+  /// 指定合同最近一条指定类型的抄表（不限账期，供录读数页显示"上期读数"）
+  Future<MeterEvent?> latestMeter(int contractId, MeterKind kind) {
+    return (_db.select(_db.meterEvents)
+          ..where((t) =>
+              t.contractId.equals(contractId) & t.kind.equalsValue(kind))
+          ..orderBy([(t) => OrderingTerm.desc(t.readingDate)]))
+        .getSingleOrNull();
+  }
+
+  /// 当前生效单价（元/单位；无价格历史时返回 0，页面显示为待设置）
+  double currentUnitPrice(int contractId, MeterKind kind) {
+    // M2 简化：seed 建合同即写入一份价格历史，取 effectiveFrom 最早的一条；
+    // M3 换价 UI 时改为 matchPrice(periodStart) 口径。
+    final list = _priceCache[contractId];
+    if (list == null || list.isEmpty) return 0;
+    final matched = list.toList()
+      ..sort((a, b) => a.effectiveFrom.compareTo(b.effectiveFrom));
+    return kind == MeterKind.water
+        ? matched.first.waterUnitPrice
+        : matched.first.elecUnitPrice;
+  }
+
+  /// 未计费预估（房租整月 + 已启用固定项 + 近 3 期水电均值）
+  Future<EstimateResult> estimateCurrent(int contractId) async {
+    final contract = await (_db.select(_db.contracts)
+          ..where((t) => t.id.equals(contractId)))
+        .getSingle();
+    final fees = await (_db.select(_db.fixedFees)
+          ..where((t) => t.contractId.equals(contractId) & t.active.equals(true)))
+        .get();
+    final fixed = fees.fold(0, (sum, f) => sum + f.amountCents);
+    final rows = await (_db.select(_db.bills)
+          ..where((t) => t.contractId.equals(contractId))
+          ..orderBy([(t) => OrderingTerm.desc(t.createdAt)]))
+        .get();
+    final recent = rows
+        .map((b) => UtilityPair(waterCents: b.waterCents, elecCents: b.elecCents))
+        .toList();
+    return estimateUnbilled(
+      monthlyRentCents: contract.monthlyRentCents,
+      activeFixedCents: fixed,
+      recentBills: recent,
+    );
+  }
+
+  // ============ 状态流转 ============
+
+  /// 标记已交（记录支付方式/备注/时间）
+  Future<void> markPaid(int billId, {String? payMethod, String? note}) async {
+    await (_db.update(_db.bills)..where((t) => t.id.equals(billId))).write(
+      BillsCompanion(
+        status: const Value(BillDbStatus.paid),
+        payMethod: Value(payMethod),
+        note: note == null ? const Value.absent() : Value(note),
+        paidAt: Value(DateTime.now()),
+      ),
+    );
+  }
+
+  /// 手动调整（减免负数 / 补收正数），重算合计
+  Future<void> adjustBill(int billId, int adjustCents, {String? note}) async {
+    final bill =
+        await (_db.select(_db.bills)..where((t) => t.id.equals(billId)))
+            .getSingle();
+    final subtotal =
+        bill.rentCents + bill.waterCents + bill.elecCents + bill.fixedCents;
+    await (_db.update(_db.bills)..where((t) => t.id.equals(billId))).write(
+      BillsCompanion(
+        adjustCents: Value(adjustCents),
+        totalCents: Value(subtotal + adjustCents),
+        note: note == null ? const Value.absent() : Value(note),
+      ),
+    );
+  }
+}

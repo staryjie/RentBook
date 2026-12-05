@@ -1,11 +1,12 @@
-/// 提供者 —— 数据库与应用级单例（M1）
+/// 提供者 —— 数据库与应用级单例（M1/M2）
 ///
-/// 数据库整表流由 watchContracts 直接给出；后续账单/统计提供者按同模式扩展。
+/// 数据库整表流由 watchContracts / watchBills 直接给出；后续统计提供者按同模式扩展。
 library;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../data/app_database.dart';
+import '../data/billing_repository.dart';
 import '../domain/contract.dart';
 
 /// 全局数据库单例；测试里可用 ProviderScope(overrides: [appDatabaseProvider.overrideWithValue(...)])
@@ -15,8 +16,23 @@ final Provider<AppDatabase> appDatabaseProvider = Provider<AppDatabase>((ref) {
   return db;
 });
 
+/// 账单业务仓库（与数据库同生命周期）
+final Provider<BillingRepository> billingRepositoryProvider =
+    Provider<BillingRepository>((ref) {
+  final repo = BillingRepository(ref.watch(appDatabaseProvider));
+  return repo;
+});
+
 /// 合同列表流（进行中在前，创建时间倒序）
 final StreamProvider<List<Contract>> contractsProvider =
     StreamProvider<List<Contract>>(
   (ref) => ref.watch(appDatabaseProvider).watchContracts(),
+);
+
+/// 账单列表流（联账期与合同标题，交租日倒序；可选状态过滤）
+final StreamProviderFamily<List<BillView>, List<BillDbStatus>?>
+    billsProvider = StreamProvider.family<List<BillView>, List<BillDbStatus>?>(
+  (ref, statuses) => ref
+      .watch(billingRepositoryProvider)
+      .watchBills(statuses: statuses),
 );

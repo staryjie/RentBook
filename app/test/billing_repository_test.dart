@@ -1,0 +1,219 @@
+import 'package:drift/drift.dart' hide isNull, isNotNull;
+import 'package:drift/native.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:rentbook/data/app_database.dart';
+import 'package:rentbook/data/billing_repository.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  late AppDatabase db;
+  late BillingRepository repo;
+
+  setUp(() {
+    db = AppDatabase.forTesting(NativeDatabase.memory());
+    repo = BillingRepository(db);
+  });
+
+  tearDown(() async => db.close());
+
+  /// 建一个标准合同：2026-11-14 ~ 2027-11-14，交租日 15，月租 2600，水 5.5 电 1.2
+  Future<int> seedContract({
+    DateTime? start,
+    int paymentDay = 15,
+    int rentCents = 260000,
+  }) async {
+    final s = start ?? DateTime(2026, 11, 14);
+    final id = await db.createContract(ContractsCompanion.insert(
+      title: '测试合同',
+      monthlyRentCents: rentCents,
+      startDate: s,
+      endDate: DateTime(s.year + 1, s.month, s.day),
+      paymentDay: Value(paymentDay),
+      depositCents: const Value(200000),
+      status: ContractDbStatus.active,
+    ));
+    await db.into(db.priceHistory).insert(PriceHistoryCompanion.insert(
+          contractId: id,
+          monthlyRentCents: rentCents,
+          waterUnitPrice: 5.5,
+          elecUnitPrice: 1.2,
+          effectiveFrom: s,
+        ));
+    return id;
+  }
+
+  test('ensurePeriods 幂等生成账期', () async {
+    final id = await seedContract();
+    final first = await repo.ensurePeriods(id, lookAheadDays: 40);
+    expect(first, greaterThanOrEqualTo(2)); // 11-15 / 12-15 至少两期
+    final again = await repo.ensurePeriods(id, lookAheadDays: 40);
+    expect(again, 0, reason: '重复调用不新增');
+  });
+
+  test('generateBill：无抄表 → 纯房租账单', () async {
+    final id = await seedContract();
+    await repo.ensurePeriods(id, lookAheadDays: 0);
+    final period = await repo.currentPeriod(id);
+    expect(period, isNotNull);
+
+    final billId = await repo.generateBill(period!.id);
+    final bill = await (db.select(db.bills)..where((t) => t.id.equals(billId)))
+        .getSingle();
+    expect(bill.rentCents, 260000); // 整月不折算
+    expect(bill.waterCents, 0);
+    expect(bill.elecCents, 0);
+    expect(bill.totalCents, 260000);
+    expect(bill.status, BillDbStatus.pending);
+  });
+
+  test('generateBill：非整月折算（首期 11-14~11-15 = 2 天）', () async {
+    final id = await seedContract(start: DateTime(2026, 11, 14));
+    await repo.ensurePeriods(id, lookAheadDays: 0);
+    final all = await (db.select(db.billingPeriods)
+          ..where((t) => t.contractId.equals(id))
+          ..orderBy([(t) => OrderingTerm.asc(t.periodStart)]))
+        .get();
+    final first = all.first; // 11-14 ~ 11-15
+    expect(first.periodStart.day, 14);
+    expect(first.dueDate.day, 15);
+
+    await repo.generateBill(first.id);
+    final bill = await (db.select(db.bills)
+          ..where((t) => t.periodId.equals(first.id)))
+        .getSingle();
+    expect(bill.rentCents, 17333); // 2600 × 2 ÷ 30
+  });
+
+  test('抄表后重算：水电费进入账单', () async {
+    final id = await seedContract();
+    await repo.ensurePeriods(id, lookAheadDays: 0);
+    final period = await repo.currentPeriod(id);
+    final billId = await repo.generateBill(period!.id);
+
+    // 抄电表：4398.8 → 4521.3 = 122.5 kWh × 1.2 = 147 元
+    await repo.recordMeterEvent(
+      contractId: id,
+      kind: MeterKind.electricity,
+      reading: 4521.3,
+      previousReading: 4398.8,
+    );
+    // 抄水表：1075.6 → 1086.4 = 10.8 m³ × 5.5 = 59.4 元
+    await repo.recordMeterEvent(
+      contractId: id,
+      kind: MeterKind.water,
+      reading: 1086.4,
+      previousReading: 1075.6,
+    );
+
+    final bill = await (db.select(db.bills)..where((t) => t.id.equals(billId)))
+        .getSingle();
+    expect(bill.elecCents, 14700); // 122.5 × 1.2 = 147 元
+    expect(bill.waterCents, 5940); // 10.8 × 5.5 = 59.4 元
+    expect(bill.totalCents, 260000 + 14700 + 5940);
+  });
+
+  test('读数回退被拒绝', () async {
+    final id = await seedContract();
+    expect(
+      () => repo.recordMeterEvent(
+        contractId: id,
+        kind: MeterKind.water,
+        reading: 1000,
+        previousReading: 1100,
+      ),
+      throwsArgumentError,
+    );
+  });
+
+  test('固定项计入账单（active 且已生效）', () async {
+    final id = await seedContract();
+    await db.into(db.fixedFees).insert(FixedFeesCompanion.insert(
+          contractId: id,
+          name: '清洁费',
+          amountCents: 3000,
+          effectiveFrom: DateTime(2026, 11, 14),
+        ));
+    await db.into(db.fixedFees).insert(FixedFeesCompanion.insert(
+          contractId: id,
+          name: '物业费',
+          amountCents: 12000,
+          effectiveFrom: DateTime(2027, 1, 1), // 未生效不计入
+        ));
+    await repo.ensurePeriods(id, lookAheadDays: 0);
+    final period = await repo.currentPeriod(id);
+    await repo.generateBill(period!.id);
+    final bill = await (db.select(db.bills)
+          ..where((t) => t.periodId.equals(period.id)))
+        .getSingle();
+    expect(bill.fixedCents, 3000);
+    expect(bill.totalCents, 263000);
+  });
+
+  test('状态流转：pending → paid', () async {
+    final id = await seedContract();
+    await repo.ensurePeriods(id, lookAheadDays: 0);
+    final period = await repo.currentPeriod(id);
+    final billId = await repo.generateBill(period!.id);
+
+    final view1 = await repo.getBillView(billId);
+    expect(view1!.displayStatus, BillDbStatus.pending);
+
+    await repo.markPaid(billId, payMethod: '微信支付');
+    final view2 = await repo.getBillView(billId);
+    expect(view2!.displayStatus, BillDbStatus.paid);
+    expect(view2.bill.payMethod, '微信支付');
+    expect(view2.bill.paidAt, isNotNull);
+  });
+
+  test('手动调整：减免进合计', () async {
+    final id = await seedContract();
+    await repo.ensurePeriods(id, lookAheadDays: 0);
+    final period = await repo.currentPeriod(id);
+    final billId = await repo.generateBill(period!.id);
+
+    await repo.adjustBill(billId, -12350, note: '漏损协商减免');
+    final bill = await (db.select(db.bills)..where((t) => t.id.equals(billId)))
+        .getSingle();
+    expect(bill.adjustCents, -12350);
+    expect(bill.totalCents, 260000 - 12350);
+    expect(bill.note, '漏损协商减免');
+  });
+
+  test('watchBills 状态过滤（paid）', () async {
+    final id = await seedContract();
+    await repo.ensurePeriods(id, lookAheadDays: 0);
+    final period = await repo.currentPeriod(id);
+    final billId = await repo.generateBill(period!.id);
+    await repo.markPaid(billId);
+
+    final paid = await repo.watchBills(statuses: [BillDbStatus.paid]).first;
+    expect(paid, hasLength(1));
+    expect(paid.first.contractTitle, '测试合同');
+
+    final pending = await repo.watchBills(statuses: [BillDbStatus.pending]).first;
+    expect(pending, isEmpty);
+  });
+
+  test('未计费预估：无历史水电 → water/elec 为 null', () async {
+    final id = await seedContract();
+    final est = await repo.estimateCurrent(id);
+    expect(est.rentCents, 260000);
+    expect(est.waterCents, isNull);
+    expect(est.elecCents, isNull);
+    expect(est.totalCents, 260000);
+  });
+
+  test('estimateCurrent 带固定项', () async {
+    final id = await seedContract();
+    await db.into(db.fixedFees).insert(FixedFeesCompanion.insert(
+          contractId: id,
+          name: '清洁费',
+          amountCents: 3000,
+          effectiveFrom: DateTime(2026, 11, 14),
+        ));
+    final est = await repo.estimateCurrent(id);
+    expect(est.fixedCents, 3000);
+    expect(est.totalCents, 263000);
+  });
+}
