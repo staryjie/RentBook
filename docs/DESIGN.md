@@ -1,0 +1,193 @@
+# 房租记录与分析 App（RentBook）· 开发文档
+
+> 版本：v1.0 · 2026-12-05
+> 配套文档：《功能清单》docs/FEATURES.md（验收依据）· 原型 prototype/rent_app_prototype.html
+> 开发语言约定：对话、文档、代码注释一律中文
+
+---
+
+## 1. 技术选型
+
+| 领域 | 选型 | 版本（2026-12 调研） | 理由 |
+|---|---|---|---|
+| 框架 | Flutter | 稳定版 | 用户指定；后期出 Android 版零成本 |
+| 状态管理 | Riverpod | ^3.x | 编译安全、适合中型应用、社区主流 |
+| 本地数据库 | drift | ^2.35.4 | 类型安全 SQLite ORM、响应式 Stream、支持事务/迁移，未来可平滑扩 Android/桌面 |
+| 图表 | fl_chart | ^1.3.2 | 堆叠柱状/折线/饼图齐全，MIT，2.4M 下载活跃维护 |
+| 本地通知 | flutter_local_notifications | ^23.0.4 | iOS/Android 双端，支持定时/重复/点击回调，Flutter Favorite |
+| 通知时区 | timezone | 最新 | zonedSchedule 依赖，处理夏令时 |
+| 文件选取 | file_picker | 最新 | 合同 PDF/图片选取（iOS 文件 App + 相册） |
+| 拍照水印 | image_picker（拍摄）+ camera_windows/camera 定制预览 或 image 包后处理 | 最新 | 读数拍照存证：拍摄时间水印用 image 包在照片上绘制（时间 + 读数值）；位置水印默认关闭（隐私）；方案对比见 §4 |
+| 分享 | share_plus | 最新 | 系统分享面板（CSV/账单文本/合同原件/读数照片） |
+| 路由 | go_router | 最新 | 声明式路由，支持通知深链（/bills/:id） |
+| 权限 | photo（附件保存）/ file system 自管 | — | 避免多余插件 |
+| 备份 | NSFileManager iCloud（平台通道小插件或 icloud_storage 包） | — | 数据库文件同步至 iCloud Drive |
+
+以上版本号为调研时点最新稳定版，开发时以 `flutter pub add` 实际拉取版本为准。
+
+> 本机环境注意：flutter 命令一律加 `--no-version-check`（本机网络到不了 GitHub 时 flutter 启动会挂死）。
+
+## 2. 架构设计
+
+### 2.1 分层架构（Android 预留：业务层不得泄漏 iOS-only API）
+
+```
+lib/
+├── main.dart                 # 入口：初始化 DB/通知/主题
+├── app.dart                  # MaterialApp + go_router + 主题
+├── core/                     # 通用基础
+│   ├── theme/                # 亮/暗主题（Cupertino 观感、Material 3 组件）
+│   ├── router/               # go_router 路由表 + 通知深链
+│   └── utils/                # 日期/金额格式化（中文习惯）
+├── data/
+│   ├── database/             # drift：表定义、AppDatabase、DAO、migration
+│   ├── repositories/         # 仓储接口 + drift 实现（合同/账单/读数/设置）
+│   └── services/             # NotificationService / ExportService / ICloudBackupService / ShareService
+├── domain/                   # 纯 Dart 业务规则（无 Flutter 依赖，可单测）
+│   ├── billing/              # 账期计算、折算、计费、状态机、异常检测
+│   └── split/                # 合租分摊算法
+├── providers/                # Riverpod providers（DB 流 → UI）
+└── ui/
+    ├── contracts/            # 合同列表/编辑/详情/附件预览
+    ├── bills/                # 账单列表/录入读数/账单详情/标记已交
+    ├── stats/                # 统计页（柱状/折线/饼图/统计卡）
+    ├── settings/             # 提醒设置/备份恢复/关于
+    └── shared/               # 通用组件（金额卡、状态徽章、空态页）
+```
+
+### 2.2 数据模型（drift 表定义，13 张）
+
+```
+contracts 合同
+  id PK · start_date · end_date? · monthly_rent · deposit
+  due_day (1~28 或 -1 表示月末) · water_price · electricity_price
+  status (active/ended) · remark
+  rent_mode (solo/shared)          # 整租/合租；solo 时 roommates 为空、分摊不参与计算
+  deposit_status (paid/partial/refunded/disputed) · deposit_refund_amount? · deposit_note?
+  deposit_paid_at?                 # 缴纳日期
+
+price_history 单价/租金变更历史（调价不回溯的依据）
+  id PK · contract_id FK · kind (rent/water/electricity)
+  value · effective_from (账期起点日从此刻起适用) · created_at
+
+fixed_fees 可选固定费用项（跟合同走；内置预设：清洁费 / 物业费，另支持自定义名称）
+  id PK · contract_id FK · name · monthly_amount · active (启用才计费)
+  启用/停用/改金额均写入 price_history 式快照，自下一账期生效，历史账单不回溯
+
+roommates 室友（初始为空，用户手动添加；整租模式不添加）
+  id PK · contract_id FK · name · remark
+
+split_rules 分摊规则（每室友 × 水电各一条）
+  id PK · contract_id FK · roommate_id FK · kind (water/electricity)
+  mode (per_head/ratio/fixed) · value (比例% 或金额)
+
+meter_events 读数事件（含换表例外）
+  id PK · contract_id FK · kind (water/electricity)
+  reading · prev_reading? · reading_date · period_id FK?
+  event_type (normal/replace/estimate)
+  replace_old_final? · replace_new_base?   # 换表：旧表止数+新表底数
+  photo_path?                              # 读数照片（沙盒路径，可空）
+
+meter_photos 读数照片（一张读数可多角度多张）
+  id PK · meter_event_id FK · file_path(沙盒) · taken_at(拍摄时间/无则录入时间)
+  watermark_json(时间/读数/位置开关快照) · created_at
+
+billing_periods 账期
+  id PK · contract_id FK · seq · period_start · period_end · due_date
+  is_partial (非整月标志)
+
+bills 月账单
+  id PK · period_id FK unique · status (upcoming/pending/paid/overdue)
+  rent_amount · water_usage · water_amount · elec_usage · elec_amount
+  fixed_amount · adjustment_amount? · adjustment_note?
+  total · actual_paid? · pay_method? · paid_at? · note?
+  imported (0/1，历史导入的账单不生成提醒) · generated_at
+
+bill_splits 分摊结果（快照，规则变更不影响历史）
+  id PK · bill_id FK · roommate_id FK · water_share · elec_share
+
+payment_proofs 支付凭证截图（可选）
+  id PK · bill_id FK · file_path(沙盒 Documents/proofs/) · taken_at? · created_at
+
+attachments 合同附件
+  id PK · contract_id FK · file_name · file_path(沙盒) · type (image/pdf) · created_at
+
+app_settings KV 设置（通知开关/时间/提前天数组合等）
+  key PK · value
+```
+
+索引：`meter_events(contract_id, kind, reading_date)`、`bills(status)`、`billing_periods(contract_id, seq)`。
+
+### 2.3 核心业务规则（domain 层实现，全部可单测）
+
+1. **账期生成**：以 `due_day` 锚定滚动生成。账期 N = [上一交租日 + 1 天 00:00, 本交租日 24:00]；`due_day=-1`（月末）时取当月最后一天（2 月取 28/29）。首个账期从 `contract.start_date` 起，可能非整月。
+2. **计费**：`water_amount = (reading − prev) × price_as_of(period_start)`；价格取 `price_history` 中 `effective_from ≤ period_start` 的最新一条（不回溯）。
+3. **折算**：非整月账期 `rent = monthly_rent × 实际天数 ÷ 30`（分母固定 30，文档约定）；固定项同样折算；水电按实际用量不折算。
+4. **状态机**：`upcoming`（预生成占位）→ 录读数 → `pending`；交租日次日 0 点未交 → `overdue`；标记支付 → `paid`（记录实付/方式/时间）。逾期每日提醒在标记 paid 时全部取消。
+5. **补录修正**：对已生成账单的期间补录/修改读数 → 重算该账单（update 而非 insert），不跨月重复计费。读数录错走同一路径（改读数→自动重算）；**不提供「手工修正金额」的调整类型**——手动调整仅限减免（减少应付）/补收（增加应付）两类（adjustment_amount 带方向），保证金额永远与读数一致、可追溯。
+6. **换表**：`reading < prev` 时弹例外流程；记录 `replace_old_final`（旧表止数，用于结算旧表尾款）与 `replace_new_base`；本期用量 = `reading − replace_new_base`。
+7. **异常检测**：本期用量 > 近 3 期均值 × 1.5 → 录入页实时提示 + 统计页图表 ！标记（P1）。
+8. **分摊**：合同 `rent_mode=solo`（整租）时跳过分摊计算，账单全额计入个人支出；`shared` 时水/电各自独立按 mode 计算；`ratio` 模式校验合计 = 100%；`fixed` 模式校验合计 ≤ 当期该项费用，余量默认归属用户本人；结果快照进 `bill_splits`。分摊只影响「我的应付」，不改账单总额。**室友名单初始为空，由用户手动添加**；无室友时不产生分摊明细。
+9. **支付凭证**：标记已交时可附加转账/打款截图（可选），存 `payment_proofs`（本机 Documents/proofs/ + iCloud 备份）；账单详情可预览/补传/更换；仅存档备查，不做 OCR 识别。
+10. **通知排程**：每账单最多 5 条（提前 1/3/7 天 + 当天 + 逾期每日上限 30 天，iOS pending 64 条上限内）。深链 payload = `/bills/:id`。
+11. **租期/交租日调整**：改结束日期（续租/缩短）→ 重算未来 `upcoming` 账期与提醒（已付费历史不动）；改 `due_day` → 自下一账期生效（写 history 快照，本期及以前账期不变）。
+12. **历史导入**：CSV 每行先校验（月份格式/金额/状态枚举），映射到 `bills` 插入（`imported=1` 标记，不生成提醒）；同合同同月份已存在账单的行跳过并计数上报；手动补录走同一入口，水电「用量或金额」二选一，金额直接写入、用量按当期单价折算。
+13. **未计费预估**：`upcoming` 账单无金额时，首页/账单列表显示预估：`monthly_rent + Σ(active 固定项) + 近 3 期水电均值`（无历史水电则该项显示「—」，预估退化为固定部分）；统一标注「预估 · 未计费」；预估仅展示、不写入 `bills`、不参与统计与提醒金额。
+14. **固定项生效口径**：`fixed_fees.active` 与 `monthly_amount` 的每次变更写快照；账单计费取「账期起点日 ≤ 生效日」的最新快照——启用/停用/改金额均自下一账期生效，历史账单不回溯；未启用固定项在账单明细显示「未启用」占位行（不计费）。
+
+### 2.4 通知深链流程
+
+通知点击 → `onDidReceiveNotificationResponse` → payload 路由 → go_router `push(/bills/:id)`；App 未启动时经 `getNotificationAppLaunchDetails` 在 main 中处理。
+
+## 3. 页面结构与导航
+
+底部 Tab × 4（iOS 风格）：
+
+| Tab | 页面 | 核心内容 |
+|---|---|---|
+| 首页 | Dashboard | 当前合同卡片（月租/交租日/地址备注）、交租倒计时条（读数未录时显示「预估 · 未计费」金额并附估算口径说明，见规则 12）、最新账单状态、下一期待办（距交租天数）、快捷录读数入口 |
+| 账单 | BillsList | 按账期倒序；状态徽章（待交/已交/逾期/未计费）；筛选（状态/年份）；下拉刷新 |
+| 统计 | Stats | 统计卡 + 堆叠柱状图（12/24/全部）+ 水电折线（金额/用量切换）+ 饼图（口径切换）+ 异常标记 |
+| 我的 | Settings | 提醒设置（全局开关/时间/提前天数）、导入历史账单（CSV/手动）、备份与恢复（iCloud 状态/手动导出 JSON/恢复）、合同附件入口、关于 |
+
+次级页面：合同详情（概览/租期·押金·交租日管理入口/价格史/固定项/室友/附件）、合同编辑（分步表单：基础信息→价格→固定项→分摊→附件）、录读数（水/电双卡实时预览费用 + 拍照存证）、账单详情（明细行 + 抄表照片 + 支付凭证 + 分摊明细 + 支付操作）、室友分摊（租房方式 整租/合租 切换 + 室友手动添加空态 + 规则配置 + 校验）、换表登记（旧表止数/新表底数）、手动补录历史账单、提醒设置、附件预览（图片/PDF 原生查看器）。弹窗：标记已交（含可选转账/打款截图上传）、手动调整、改价、筛选、月账单分享、CSV 导出、恢复备份、生成账单确认（金额带入当前录入读数）、拍照水印说明、结束合同、通知时间、押金管理、租期调整（含续租快捷项）、交租日修改、添加室友（姓名+备注，含载入演示数据入口）、历史账单导入（CSV 列映射 + 手动分流）、启用固定费用项（清洁费/物业费/自定义，设月金额自下期生效）。
+
+## 4. 关键实现要点
+
+- **drift 迁移**：schema 版本从 v1 起，所有变更走 `MigrationStrategy.onUpgrade` + stepByStep。
+- **金额精度**：全库金额用整型分存储（`int` cents），UI 层格式化两位小数；读数允许 1 位小数（×10 存整）。
+- **单价变更 UX**：合同详情「改价」入口 → 弹窗填新价 → 写 price_history 并提示「自下期生效」。
+- **通知权限**：首次进入提醒设置页时 `requestPermissions(alert/badge/sound)`；拒绝后展示引导文案 + 跳系统设置按钮。
+- **iCloud 备份**：数据库文件路径纳入 iCloud 容器（Documents）；启动时检测 iCloud 可用性，失败静默降级并只提示一次；手动「立即备份」入口做显式 copy。恢复 = 用备份文件覆盖前先做本地安全备份。
+- **读数照片水印**：image_picker 拍摄后用 image 包在底部绘制半透明黑条水印（拍摄时间 yyyy-MM-dd HH:mm + 读数值；位置水印默认关、设置可开）。实现于 core/（PhotoWatermarkService），可单测；照片存应用沙盒 Documents/photos/，随 iCloud 备份。方案对比：camera 插件实时叠加（效果好但集成重，二期评估）vs image 包后处理（简单可靠，一期采用）。
+- **CSV**：UTF-8 with BOM；列 = 账期/起止/交租日/房租/水量/水费/电量/电费/固定项/调整/合计/状态/支付方式/实付/备注。
+- **脱敏**：日志框架统一走 `Logger`，禁止打印地址/姓名/金额明文（金额可打、姓名地址必须截断）。
+- **测试**（遵循全局约定）：domain 层单测覆盖账期/计费/折算/分摊/状态机（目标 ≥90%）；service 层 mock 外部依赖；Widget 测试覆盖录入表单校验与账单列表渲染。
+
+## 5. 里程碑
+
+| 阶段 | 内容 | 预估 |
+|---|---|---|
+| M1 | 工程骨架 + drift 建表 + 合同 CRUD + 基础导航/主题 | 1 周 |
+| M2 | 账期引擎 + 抄表录入 + 账单生成/状态机 + 换表例外 | 1.5 周 |
+| M3 | 多级提醒 + 深链 + 通知设置 | 0.5 周 |
+| M4 | 统计页三图 + 统计卡 + 异常标记 | 1 周 |
+| M5 | 合租分摊 + 导出 CSV + 月账单分享 + 备份/iCloud | 1 周 |
+| M6 | 打磨（深色/空态/错误态）+ 测试补齐 + TestFlight | 0.5 周 |
+| 二期 | iOS Widget、历史合同对比、OCR | — |
+
+## 6. 风险与对策
+
+| 风险 | 对策 |
+|---|---|
+| iOS 64 条 pending 通知上限 | 每账单 ≤5 条；排程前清理过期；超限时只保最近账期 |
+| 国产安卓杀后台致通知不准 | 本期不发 Android 版；二期接入 WorkManager 前台服务方案 |
+| drift 生成代码与 CI 缓存冲突 | build_runner 产物入库前统一 `dart run build_runner build --delete-conflicting-outputs` |
+| iCloud 不可用（未登录/满额） | 启动检测 + 手动导出 JSON 兜底 |
+| 通知点击深链在 App 冷启动时丢失 | main 中统一处理 launchDetails后再进首屏 |
+
+## 7. 待用户确认项
+
+1. ~~App 名称~~ 已定：**RentBook**（2026-12-05 用户确认）
+2. **通知默认时间** 09:00 是否合适
+3. **图标与主色**（建议：蓝色系「可靠/账本」或绿色系「清爽/省钱」，M1 时出 2 套可选）

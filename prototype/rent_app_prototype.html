@@ -1,0 +1,1133 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RentBook 可点击原型 · 房租记录与分析</title>
+<style>
+/* ============ 基础 ============ */
+:root{
+  --bg:#f2f2f7; --card:#ffffff; --ink:#1c1c1e; --ink2:#8e8e93;
+  --blue:#007aff; --green:#34c759; --red:#ff3b30; --orange:#ff9500;
+  --sep:rgba(60,60,67,.12); --rent:#007aff; --water:#00c7be; --elec:#ff9500; --fixed:#af52de;
+}
+@media (prefers-color-scheme: dark){
+  :root{ --bg:#000; --card:#1c1c1e; --ink:#f2f2f7; --ink2:#8e8e93; --sep:rgba(84,84,88,.4); }
+}
+*{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{background:#e5e5ea;display:flex;justify-content:center;align-items:flex-start;min-height:100vh;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",sans-serif;padding:24px 8px;color:var(--ink)}
+.phone{width:390px;height:844px;background:var(--bg);border-radius:54px;box-shadow:0 20px 60px rgba(0,0,0,.35);overflow:hidden;position:relative;border:10px solid #111;display:flex;flex-direction:column}
+.statusbar{height:44px;display:flex;justify-content:space-between;align-items:center;padding:0 28px;font-size:14px;font-weight:600;flex-shrink:0}
+.statusbar .icons{letter-spacing:2px}
+.proto-banner{max-width:430px;margin:0 auto 14px;text-align:center;font-size:12px;color:#666}
+.proto-banner b{color:#007aff}
+/* ============ 屏幕与导航 ============ */
+#stage{flex:1;position:relative;overflow:hidden}
+.screen{position:absolute;inset:0;display:none;flex-direction:column;overflow:hidden}
+.screen.active{display:flex;animation:fadein .22s ease}
+@keyframes fadein{from{opacity:.4;transform:translateX(12px)}to{opacity:1;transform:none}}
+.nav{height:48px;display:flex;align-items:center;justify-content:space-between;padding:0 16px;flex-shrink:0}
+.nav .title{font-size:17px;font-weight:700}
+.nav .back{color:var(--blue);font-size:16px;display:flex;align-items:center;gap:2px;cursor:pointer}
+.nav .action{color:var(--blue);font-size:16px;cursor:pointer}
+.content{flex:1;overflow-y:auto;padding:8px 16px 24px}
+.content::-webkit-scrollbar{display:none}
+/* ============ TabBar ============ */
+.tabbar{height:78px;flex-shrink:0;display:flex;border-top:1px solid var(--sep);background:color-mix(in srgb,var(--card) 92%,transparent);backdrop-filter:blur(10px);padding-bottom:18px}
+.tab{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:10px;color:var(--ink2);cursor:pointer}
+.tab .ic{font-size:22px;line-height:1}
+.tab.on{color:var(--blue)}
+/* ============ 通用组件 ============ */
+.card{background:var(--card);border-radius:16px;padding:16px;margin-bottom:12px;box-shadow:0 1px 2px rgba(0,0,0,.04)}
+.card h3{font-size:15px;margin-bottom:10px}
+.card h3 .sub{font-size:12px;color:var(--ink2);font-weight:400}
+.big-num{font-size:34px;font-weight:800;letter-spacing:-.5px}
+.badge{display:inline-flex;align-items:center;padding:3px 9px;border-radius:99px;font-size:11px;font-weight:600;white-space:nowrap;flex-shrink:0}
+.b-pending{background:rgba(255,149,0,.15);color:var(--orange)}
+.b-paid{background:rgba(52,199,89,.15);color:var(--green)}
+.b-overdue{background:rgba(255,59,48,.15);color:var(--red)}
+.b-upcoming{background:rgba(142,142,147,.15);color:var(--ink2)}
+.b-partial{background:rgba(0,122,255,.12);color:var(--blue)}
+.row{display:flex;align-items:center;justify-content:space-between;padding:11px 0;border-bottom:1px solid var(--sep);font-size:15px}
+.row:last-child{border-bottom:none}
+.row .lab{color:var(--ink)}
+.row .val{color:var(--ink2);font-weight:500}
+.row .val.strong{color:var(--ink);font-weight:700}
+.btn{display:block;width:100%;padding:14px;border-radius:14px;border:none;font-size:16px;font-weight:600;text-align:center;cursor:pointer;background:var(--blue);color:#fff;margin-top:12px}
+.btn.ghost{background:rgba(0,122,255,.1);color:var(--blue)}
+.btn.green{background:var(--green)}
+.btn.danger{background:rgba(255,59,48,.1);color:var(--red)}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.stat-card{background:var(--card);border-radius:16px;padding:14px}
+.stat-card .k{font-size:12px;color:var(--ink2);margin-bottom:6px}
+.stat-card .v{font-size:20px;font-weight:800}
+.meter-card{background:var(--card);border-radius:16px;padding:16px;margin-bottom:12px}
+.meter-card .mh{display:flex;align-items:center;gap:8px;font-size:15px;font-weight:700;margin-bottom:12px}
+.dot{width:10px;height:10px;border-radius:50%}
+input.field{width:100%;padding:12px 14px;border-radius:12px;border:1px solid var(--sep);background:var(--bg);font-size:17px;color:var(--ink);outline:none}
+textarea.field{width:100%;padding:12px 14px;border-radius:12px;border:1px solid var(--sep);background:var(--bg);font-size:15px;color:var(--ink);outline:none;resize:none;min-height:70px;font-family:inherit}
+.preview{margin-top:10px;padding:12px;border-radius:12px;background:rgba(0,122,255,.06);font-size:14px;color:var(--ink2);line-height:1.7}
+.preview b{color:var(--ink);font-size:16px}
+.toast{position:absolute;left:50%;bottom:110px;transform:translateX(-50%);background:rgba(28,28,30,.9);color:#fff;padding:10px 18px;border-radius:12px;font-size:14px;opacity:0;pointer-events:none;transition:opacity .3s;z-index:99;white-space:nowrap}
+.toast.show{opacity:1}
+.anom{color:var(--orange);font-size:12px;margin-top:8px;display:flex;align-items:center;gap:4px}
+.seg{display:flex;background:rgba(120,120,128,.12);border-radius:10px;padding:2px;margin-bottom:12px}
+.seg button{flex:1;border:none;background:transparent;padding:7px 0;font-size:13px;border-radius:8px;color:var(--ink);cursor:pointer;font-weight:500}
+.seg button.on{background:var(--card);box-shadow:0 1px 4px rgba(0,0,0,.12);font-weight:700}
+/* ============ 交租倒计时条（重排版） ============ */
+.due-strip{margin-top:14px;background:rgba(255,255,255,.16);border-radius:12px;padding:12px 14px;display:flex;align-items:center;gap:14px}
+.due-strip .clock{width:44px;height:44px;border-radius:50%;background:rgba(255,255,255,.25);display:flex;align-items:center;justify-content:center;font-size:20px;flex-shrink:0}
+.due-strip .ctx{flex:1;min-width:0}
+.due-strip .t1{font-size:13px;opacity:.92}
+.due-strip .t2{font-size:19px;font-weight:800;margin-top:2px}
+.due-strip .t2 small{font-size:12px;font-weight:600;opacity:.95;margin-left:2px}
+.due-strip .t3{font-size:12px;opacity:.8;margin-top:3px}
+/* ============ 弹窗（底部 ActionSheet 风格） ============ */
+.mask{position:absolute;inset:0;background:rgba(0,0,0,.4);display:none;align-items:flex-end;z-index:50}
+.mask.show{display:flex;animation:maskin .2s ease}
+@keyframes maskin{from{opacity:0}to{opacity:1}}
+.sheet{background:var(--card);border-radius:22px 22px 0 0;width:100%;max-height:86%;overflow-y:auto;animation:sheetup .25s ease;padding-bottom:26px}
+@keyframes sheetup{from{transform:translateY(40px);opacity:.6}to{transform:none;opacity:1}}
+.sheet::-webkit-scrollbar{display:none}
+.sheet .grip{width:38px;height:5px;border-radius:3px;background:var(--sep);margin:10px auto 4px}
+.sheet .sh-title{font-size:17px;font-weight:700;text-align:center;padding:6px 16px 12px}
+.sheet .sh-title small{display:block;font-size:12px;color:var(--ink2);font-weight:400;margin-top:4px}
+.sheet .sh-body{padding:0 20px 8px}
+.sheet label{display:block;font-size:13px;color:var(--ink2);margin:0 0 6px 2px}
+.sheet .field{margin-bottom:14px}
+.sheet .kv{display:flex;justify-content:space-between;font-size:13px;color:var(--ink2);padding:8px 0;border-bottom:1px solid var(--sep)}
+.sheet .kv b{color:var(--ink)}
+.sheet .pay-list .opt{display:flex;justify-content:space-between;align-items:center;padding:13px 14px;border-radius:12px;margin-bottom:8px;background:var(--bg);cursor:pointer;font-size:15px}
+.sheet .pay-list .opt.on{background:rgba(0,122,255,.12);color:var(--blue);font-weight:600}
+.sheet .stepper{display:flex;align-items:center;justify-content:space-between;background:var(--bg);border-radius:12px;padding:10px 14px;margin-bottom:14px}
+.sheet .stepper .sv{font-size:17px;font-weight:700}
+.sheet .stepper .sbtn{width:34px;height:34px;border-radius:50%;background:rgba(0,122,255,.12);color:var(--blue);display:flex;align-items:center;justify-content:center;font-size:19px;font-weight:700;cursor:pointer}
+.sheet .btn{margin-top:14px}
+.chips{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:6px}
+.chip{padding:7px 13px;border-radius:99px;background:var(--bg);font-size:13px;cursor:pointer;border:1px solid transparent}
+.chip.on{background:rgba(0,122,255,.12);color:var(--blue);font-weight:600;border-color:rgba(0,122,255,.3)}
+/* ============ 拍照水印（模拟效果） ============ */
+.photo-box{display:flex;gap:10px;align-items:stretch;flex-wrap:wrap}
+.photo-thumb{width:104px;height:104px;border-radius:12px;position:relative;overflow:hidden;cursor:pointer;background:linear-gradient(160deg,#5a6472,#2f3540);display:flex;flex-direction:column;justify-content:flex-end;flex-shrink:0}
+.photo-thumb .fake-img{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:26px}
+.photo-thumb .wm{position:relative;z-index:1;background:rgba(0,0,0,.45);color:#fff;font-size:9px;line-height:1.35;padding:3px 6px;font-family:ui-monospace,Menlo,monospace}
+.photo-thumb .wm b{color:#7dd3fc}
+.photo-add{width:104px;height:104px;border-radius:12px;border:1.5px dashed var(--ink2);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;color:var(--ink2);font-size:11px;cursor:pointer;flex-shrink:0}
+.photo-add .pa-ic{font-size:22px}
+/* ============ 表单区（合同编辑等次级页） ============ */
+.form-sec{font-size:13px;font-weight:700;color:var(--blue);margin:18px 2px 8px}
+.form-sec:first-child{margin-top:6px}
+.f-item{margin-bottom:14px}
+.f-item label{display:block;font-size:13px;color:var(--ink2);margin-bottom:6px}
+.f-item .unit{font-size:12px;color:var(--ink2)}
+.f-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+/* ============ v1 遗漏补齐：图表/hero/提示 ============ */
+.hero{background:linear-gradient(135deg,#007aff,#5856d6);border-radius:18px;color:#fff;padding:18px;margin-bottom:12px}
+.hero .h1{font-size:13px;opacity:.85}
+.hero .h2{font-size:30px;font-weight:800;margin:6px 0 2px}
+.hero .h3{font-size:12px;opacity:.85}
+.bar-wrap{display:flex;align-items:flex-end;gap:10px;height:150px;padding:4px 2px}
+.bar-g{flex:1;display:flex;flex-direction:column;align-items:center;gap:6px;cursor:pointer}
+.bar-g .bars{display:flex;align-items:flex-end;height:120px;gap:2px}
+.bar-g .seg-b{width:11px;border-radius:3px 3px 0 0}
+.bar-g .xl{font-size:10px;color:var(--ink2)}
+.legend{display:flex;gap:14px;margin-top:10px;font-size:11px;color:var(--ink2);flex-wrap:wrap}
+.legend i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:4px}
+.bills{display:flex;gap:12px;height:110px;overflow-x:auto;padding:2px}
+.bills::-webkit-scrollbar{display:none}
+.chart-card svg{width:100%;height:150px}
+.donut{width:130px;height:130px;border-radius:50%;margin:8px auto;position:relative}
+.donut::after{content:"";position:absolute;inset:28px;background:var(--card);border-radius:50%}
+.donut .c{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;z-index:1;font-size:12px;color:var(--ink2)}
+.donut .c b{font-size:16px;color:var(--ink)}
+.notice{margin:10px 16px;padding:10px 14px;border-radius:12px;background:rgba(255,149,0,.12);color:var(--orange);font-size:13px;display:flex;gap:8px;align-items:flex-start}
+.kv{display:flex;justify-content:space-between;font-size:13px;color:var(--ink2);padding:8px 0;border-bottom:1px solid var(--sep)}
+.kv b{color:var(--ink)}
+/* 弹窗定位修正：默认隐藏，显示时定位到手机底部、盖过遮罩 */
+.sheet{display:none;position:absolute;left:0;right:0;bottom:0;z-index:51}
+.sheet.sheet-open{display:block;animation:sheetup .25s ease}
+</style>
+</head>
+<body>
+<div>
+  <div class="proto-banner">🟦 <b>RentBook 可点击原型</b> · iPhone 15 · 演示数据 · 可交互：底部Tab、二级页、所有弹窗、录读数实时计费、拍照水印示意</div>
+  <div class="phone">
+    <div class="statusbar"><span>9:41</span><span class="icons">📶 🛜 🔋</span></div>
+    <div id="stage">
+
+      <!-- ============ 首页 ============ -->
+      <div class="screen active" id="s-home">
+        <div class="nav"><span class="title">RentBook</span><span class="action" onclick="nav('s-meter')">＋ 录读数</span></div>
+        <div class="content">
+          <div class="hero">
+            <div class="h1">当前合同 · 幸福小区 3 号楼 502</div>
+            <div class="h2">¥2,600 <small style="font-size:13px;opacity:.8">/月</small></div>
+            <div class="h3">每月 15 日交租 · 押金 ¥5,200（已交）</div>
+            <div class="due-strip" onclick="nav('s-bill')">
+              <div class="clock">⏰</div>
+              <div class="ctx">
+                <div class="t1">距离 12月账单</div>
+                <div class="t2">还有 <b>10</b> 天</div>
+                <div class="t3">预估约 ¥2,849（根据历史水电读数计算）</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>本月水电 <span class="sub">账期 11.15 ~ 12.14 · 读数未录，下为均值预估</span></h3>
+            <div class="grid2">
+              <div class="stat-card" style="box-shadow:none;background:var(--bg)"><div class="k">💧 水费（预估）</div><div class="v">≈¥62.5 <span style="font-size:11px;color:var(--ink2)">均值 11.4 m³</span></div></div>
+              <div class="stat-card" style="box-shadow:none;background:var(--bg)"><div class="k">⚡ 电费（预估）</div><div class="v">≈¥156.3 <span style="font-size:11px;color:var(--ink2)">均值 130.2 kWh</span></div></div>
+            </div>
+            <div class="row"><span class="lab">预估合计</span><span class="val strong">≈ ¥2,849</span></div>
+            <div style="font-size:12px;color:var(--ink2);margin-top:6px">录读数后替换为精确账单金额 · 生成账单时自动重算</div>
+          </div>
+
+          <div class="card" onclick="nav('s-meter')" style="cursor:pointer">
+            <h3>📝 待办：录入本期读数</h3>
+            <div style="font-size:13px;color:var(--ink2);line-height:1.6">12月账期将于 12-15 到期（还有 10 天）<br>支持拍照自动叠加时间水印</div>
+            <div class="anom">💡 上月用电比前月高 32%，录入时留意</div>
+          </div>
+
+          <div class="card" onclick="showSheet('sh-import')" style="cursor:pointer">
+            <h3>📥 补录历史账单</h3>
+            <div style="font-size:13px;color:var(--ink2);line-height:1.6">刚用上 RentBook？把旧账导入，统计趋势才完整<br>支持 CSV 文件映射导入或手动逐条补录</div>
+          </div>
+
+          <div class="card">
+            <h3>最近账单</h3>
+            <div class="bills" id="home-bills"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ============ 账单列表 ============ -->
+      <div class="screen" id="s-bills">
+        <div class="nav"><span class="title">账单</span><span class="action" onclick="showSheet('sh-filter')">筛选</span></div>
+        <div class="content">
+          <div class="seg" id="bill-filter">
+            <button class="on" onclick="filterBills('all',this)">全部</button>
+            <button onclick="filterBills('pending',this)">待交</button>
+            <button onclick="filterBills('paid',this)">已交</button>
+            <button onclick="filterBills('overdue',this)">逾期</button>
+          </div>
+          <div id="bill-list"></div>
+          <div style="text-align:center;color:var(--ink2);font-size:12px;margin-top:8px">— 更早的账单属于上一份合同（已归档）—</div>
+        </div>
+      </div>
+
+      <!-- ============ 账单详情 ============ -->
+      <div class="screen" id="s-bill">
+        <div class="nav"><span class="back" onclick="back()">‹ 返回</span><span class="title">账单详情</span><span class="action" onclick="showSheet('sh-share')">分享</span></div>
+        <div class="content">
+          <div class="card" style="text-align:center">
+            <div style="font-size:13px;color:var(--ink2)" id="b-period">11月账期 · 10.15 ~ 11.14</div>
+            <div class="big-num" style="margin:8px 0">¥2,712.9</div>
+            <span class="badge b-paid" id="b-status">已交 · 11-14 微信支付</span>
+          </div>
+          <div class="card">
+            <h3>费用明细</h3>
+            <div class="row"><span class="lab">🏠 基本房租</span><span class="val strong">¥2,600.0</span></div>
+            <div class="row"><span class="lab">💧 水费（10.8 m³ × ¥5.5）</span><span class="val strong">¥59.4</span></div>
+            <div class="row"><span class="lab">⚡ 电费（122.5 kWh × ¥1.2）</span><span class="val strong">¥147.0</span></div>
+            <div class="row"><span class="lab">🧹 清洁费（合同固定项）</span><span class="val strong">¥30.0</span></div>
+            <div class="row"><span class="lab" style="color:var(--ink2)">🏢 物业费（未启用，不计费）</span><span class="val" style="color:var(--ink2)">—</span></div>
+            <div class="row"><span class="lab" style="font-weight:700">小计</span><span class="val strong" style="color:var(--blue)">¥2,836.4</span></div>
+            <div class="row"><span class="lab">手动调整（房东减免）</span><span class="val" style="color:var(--green)">-¥123.5</span></div>
+            <div class="row"><span class="lab" style="font-weight:700">应付</span><span class="val strong">¥2,712.9</span></div>
+          </div>
+          <div class="card">
+            <h3>支付凭证</h3>
+            <div class="photo-box">
+              <div class="photo-thumb" onclick="toast('全屏预览：微信转账截图 · 可导出原件')">
+                <div class="fake-img">🧾</div>
+                <div class="wm">🧾 转账截图<br><b>¥2,712.9 · 2026-11-14</b></div>
+              </div>
+              <div class="photo-add" onclick="toast('补传/更换凭证截图')"><span class="pa-ic">📷</span>补传/更换</div>
+            </div>
+            <div style="font-size:12px;color:var(--ink2);margin-top:8px">💡 标记已交时可附加转账/打款截图（可选）；仅本机存档备查，随 iCloud 备份</div>
+          </div>
+          <div class="card">
+            <h3>抄表记录</h3>
+            <div class="row"><span class="lab">💧 水表</span><span class="val">1075.6 → 1086.4</span></div>
+            <div class="row"><span class="lab">⚡ 电表</span><span class="val">4398.8 → 4521.3</span></div>
+            <div class="photo-box" style="margin-top:12px">
+              <div class="photo-thumb" onclick="toast('全屏预览照片（含时间水印与读数标注）')">
+                <div class="fake-img">🚰</div>
+                <div class="wm">📷 2026-12-05 09:12<br><b>💧 1086.4 m³</b></div>
+              </div>
+              <div class="photo-thumb" onclick="toast('全屏预览照片（含时间水印与读数标注）')">
+                <div class="fake-img">⚡</div>
+                <div class="wm">📷 2026-12-05 09:13<br><b>⚡ 4521.3 kWh</b></div>
+              </div>
+              <div class="photo-add" onclick="showSheet('sh-photo')"><span class="pa-ic">📷</span>补拍/上传</div>
+            </div>
+            <div style="font-size:12px;color:var(--ink2);margin-top:8px">💡 照片自动叠加时间水印与读数值；定位默认关闭（隐私）</div>
+          </div>
+          <div class="card">
+            <h3>合租分摊 <span class="sub" id="split-count">添加室友后启用</span></h3>
+            <div id="split-demo" style="display:none">
+              <div class="row"><span class="lab">我（电 50%，水均摊）</span><span class="val strong">水 ¥19.8 + 电 ¥73.5</span></div>
+              <div class="row"><span class="lab">小林（电 30%）</span><span class="val strong">水 ¥19.8 + 电 ¥44.1</span></div>
+              <div class="row"><span class="lab">阿禾（电 20%）</span><span class="val strong">水 ¥19.8 + 电 ¥29.4</span></div>
+            </div>
+            <div id="split-empty" style="font-size:13px;color:var(--ink2);line-height:1.7">未添加室友 · 无分摊，账单全额计入个人支出<br><span onclick="nav('s-roommates')" style="color:var(--blue);cursor:pointer">去添加室友 ›</span></div>
+            <div style="font-size:12px;color:var(--ink2);margin-top:8px">💡 房租与固定项默认不分摊；分摊明细随月账单一并分享</div>
+          </div>
+          <button class="btn green" onclick="showSheet('sh-pay')">✅ 标记已交</button>
+          <button class="btn ghost" onclick="showSheet('sh-adjust')">手动调整金额</button>
+        </div>
+      </div>
+
+      <!-- ============ 录读数 ============ -->
+      <div class="screen" id="s-meter">
+        <div class="nav"><span class="back" onclick="back()">‹ 返回</span><span class="title">录入读数</span><span></span></div>
+        <div class="notice">📅 12月账期 11.15 ~ 12.14 · 交租日 12-15 · 距到期 10 天</div>
+        <div class="content">
+          <div class="meter-card">
+            <div class="mh"><span class="dot" style="background:var(--water)"></span>💧 水表读数（m³）</div>
+            <input class="field" id="w-read" inputmode="decimal" placeholder="上次读数 1075.6" oninput="calc()">
+            <div class="preview" id="w-prev">尚未输入 · 水单价 ¥5.5/m³</div>
+            <div class="photo-box" style="margin-top:12px">
+              <div class="photo-thumb" id="w-photo" style="display:none" onclick="toast('重新拍摄 / 查看大图')">
+                <div class="fake-img">🚰</div>
+                <div class="wm">📷 <span id="w-wm-time">2026-12-05 09:12</span><br><b>💧 <span id="w-wm-val">—</span> m³</b></div>
+              </div>
+              <div class="photo-add" id="w-photo-add" onclick="takePhoto('w')"><span class="pa-ic">📷</span>拍照上传<br><span style="font-size:10px">自动加时间水印</span></div>
+              <div class="photo-add" style="border:none;width:auto" onclick="toast('从相册选择 → 同样走水印流程')">🖼️ 相册</div>
+            </div>
+          </div>
+          <div class="meter-card">
+            <div class="mh"><span class="dot" style="background:var(--elec)"></span>⚡ 电表读数（kWh）</div>
+            <input class="field" id="e-read" inputmode="decimal" placeholder="上次读数 4398.8" oninput="calc()">
+            <div class="preview" id="e-prev">尚未输入 · 电单价 ¥1.2/kWh</div>
+            <div class="anom" id="e-anom" style="display:none">⚠ 用量比近 3 期均值高 32%，可能为空调季正常升高，请确认读数无误</div>
+            <div class="photo-box" style="margin-top:12px">
+              <div class="photo-thumb" id="e-photo" style="display:none" onclick="toast('重新拍摄 / 查看大图')">
+                <div class="fake-img">⚡</div>
+                <div class="wm">📷 <span id="e-wm-time">2026-12-05 09:13</span><br><b>⚡ <span id="e-wm-val">—</span> kWh</b></div>
+              </div>
+              <div class="photo-add" id="e-photo-add" onclick="takePhoto('e')"><span class="pa-ic">📷</span>拍照上传<br><span style="font-size:10px">自动加时间水印</span></div>
+              <div class="photo-add" style="border:none;width:auto" onclick="toast('从相册选择 → 同样走水印流程')">🖼️ 相册</div>
+            </div>
+          </div>
+          <div class="card">
+            <h3>本单预览</h3>
+            <div class="row"><span class="lab">基本房租</span><span class="val strong">¥2,600.0</span></div>
+            <div class="row"><span class="lab">水费</span><span class="val strong" id="p-w">¥0.0</span></div>
+            <div class="row"><span class="lab">电费</span><span class="val strong" id="p-e">¥0.0</span></div>
+            <div class="row"><span class="lab">清洁费（固定）</span><span class="val strong">¥30.0</span></div>
+            <div class="row"><span class="lab" style="color:var(--ink2)">物业费（未启用，不计费）</span><span class="val" style="color:var(--ink2)">—</span></div>
+            <div class="row"><span class="lab" style="font-weight:700">本单合计</span><span class="val strong" id="p-t" style="color:var(--blue)">¥2,630.0</span></div>
+          </div>
+          <button class="btn" onclick="previewGen()">生成账单</button>
+          <div style="font-size:12px;color:var(--ink2);text-align:center;margin-top:10px">读数小于上次？将走「换表例外」流程</div>
+        </div>
+      </div>
+
+      <!-- ============ 统计 ============ -->
+      <div class="screen" id="s-stats">
+        <div class="nav"><span class="title">统计</span><span class="action" onclick="toast('口径：当前合同 / 全部历史')">当前合同</span></div>
+        <div class="content">
+          <div class="grid2" style="margin-bottom:12px">
+            <div class="stat-card"><div class="k">月均总支出</div><div class="v">¥2,684</div></div>
+            <div class="stat-card"><div class="k">近 6 期合计</div><div class="v">¥16,104</div></div>
+            <div class="stat-card"><div class="k">水电占比</div><div class="v">7.4%</div></div>
+            <div class="stat-card"><div class="k">已交 / 待交</div><div class="v">3 <span style="font-size:13px;color:var(--orange)">/ 0</span></div></div>
+          </div>
+
+          <div class="card chart-card">
+            <h3>月度支出构成 <span class="sub" style="float:right">近 6 期 ▾</span></h3>
+            <div class="bar-wrap" id="bar-chart"></div>
+            <div class="legend">
+              <span><i style="background:var(--rent)"></i>房租</span>
+              <span><i style="background:var(--water)"></i>水费</span>
+              <span><i style="background:var(--elec)"></i>电费</span>
+              <span><i style="background:var(--fixed)"></i>固定项</span>
+              <span style="margin-left:auto">点击柱子查看当月 →</span>
+            </div>
+          </div>
+
+          <div class="card chart-card">
+            <h3>水电趋势 <span class="sub" style="float:right;cursor:pointer" onclick="toggleTrend()" id="trend-mode">金额 ¥ ⇄ 用量</span></h3>
+            <svg id="line-chart" viewBox="0 0 340 150"></svg>
+            <div class="legend" id="trend-legend"><span><i style="background:var(--water)"></i>水费</span><span><i style="background:var(--elec)"></i>电费</span><span>❗ 异常月标记</span></div>
+          </div>
+
+          <div class="card chart-card">
+            <h3>费用构成</h3>
+            <div class="seg">
+              <button class="on" onclick="toast('口径切换：近 12 期')">近12期</button>
+              <button onclick="toast('口径切换：近 6 期')">近6期</button>
+              <button onclick="toast('口径切换：全部')">全部</button>
+            </div>
+            <div class="donut" style="background:conic-gradient(var(--rent) 0 90%, var(--water) 90% 93.4%, var(--elec) 93.4% 98.2%, var(--fixed) 98.2% 100%)">
+              <div class="c"><b>¥2,684</b>月均</div>
+            </div>
+            <div class="legend" style="justify-content:center">
+              <span><i style="background:var(--rent)"></i>房租 90%</span>
+              <span><i style="background:var(--water)"></i>水 3.4%</span>
+              <span><i style="background:var(--elec)"></i>电 4.8%</span>
+              <span><i style="background:var(--fixed)"></i>固定 1.8%</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ============ 我的 ============ -->
+      <div class="screen" id="s-me">
+        <div class="nav"><span class="title">我的</span><span></span></div>
+        <div class="content">
+          <div class="card">
+            <h3>🔔 提醒设置</h3>
+            <div class="row" onclick="nav('s-remind')" style="cursor:pointer"><span class="lab">交租提醒</span><span class="val">已开启 ›</span></div>
+            <div class="row"><span class="lab">逾期每日提醒</span><span class="val">最长 30 天</span></div>
+            <div class="row"><span class="lab">合同到期提醒</span><span class="val">提前 30 天</span></div>
+            <div style="font-size:12px;color:var(--ink2);margin-top:8px">点击通知直达对应账单 · iOS 每账单最多 5 条通知</div>
+          </div>
+          <div class="card">
+            <h3>📄 合同</h3>
+            <div class="row" onclick="nav('s-contract')" style="cursor:pointer"><span class="lab">幸福小区 502（进行中）</span><span class="val">›</span></div>
+            <div class="row" onclick="toast('历史合同只读归档：可查看/导出，禁止改读数与账单')" style="cursor:pointer"><span class="lab">老小区 201（已结束）</span><span class="val">›</span></div>
+          </div>
+          <div class="card">
+            <h3>☁️ 数据与备份</h3>
+            <div class="row"><span class="lab">iCloud 备份</span><span class="val" style="color:var(--green)">今日 08:12 已同步</span></div>
+            <div class="row" onclick="showSheet('sh-import')" style="cursor:pointer"><span class="lab">📥 导入历史账单</span><span class="val">CSV / 手动 ›</span></div>
+            <div class="row" onclick="showSheet('sh-export')" style="cursor:pointer"><span class="lab">导出账单 CSV</span><span class="val">›</span></div>
+            <div class="row" onclick="toast('全量 JSON 备份 → 文件 App')" style="cursor:pointer"><span class="lab">手动备份（JSON）</span><span class="val">›</span></div>
+            <div class="row" onclick="showSheet('sh-restore')" style="cursor:pointer"><span class="lab">从备份恢复</span><span class="val">›</span></div>
+          </div>
+          <div class="card">
+            <h3>⚙️ 通用</h3>
+            <div class="row"><span class="lab">深色模式</span><span class="val">跟随系统</span></div>
+            <div class="row"><span class="lab">语言</span><span class="val">简体中文</span></div>
+            <div class="row"><span class="lab">版本</span><span class="val">RentBook 0.1.0</span></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ============ 合同详情（次级页） ============ -->
+      <div class="screen" id="s-contract">
+        <div class="nav"><span class="back" onclick="back()">‹ 返回</span><span class="title">合同详情</span><span class="action" onclick="nav('s-cedit')">编辑</span></div>
+        <div class="content">
+          <div class="card">
+            <h3>幸福小区 3 号楼 502 <span class="badge b-paid" style="margin-left:6px">进行中</span></h3>
+            <div class="row"><span class="lab">租期</span><span class="val" onclick="showSheet('sh-term')" style="cursor:pointer">2025-11-15 ~ 2026-11-14 · 调整 ›</span></div>
+            <div class="row"><span class="lab">月租金</span><span class="val strong">¥2,600</span></div>
+            <div class="row"><span class="lab">押金</span><span class="val" onclick="showSheet('sh-deposit')" style="cursor:pointer">¥5,200 · 已交 · 管理 ›</span></div>
+            <div class="row"><span class="lab">交租日</span><span class="val" onclick="showSheet('sh-payday')" style="cursor:pointer">每月 15 日 · 修改 ›</span></div>
+            <div class="row" onclick="showSheet('sh-price')" style="cursor:pointer"><span class="lab">水单价 / 电单价</span><span class="val">¥5.5/m³ · ¥1.2/kWh · 改价 ›</span></div>
+            <div class="row"><span class="lab">固定项</span><span class="val">清洁费 ¥30/月 · 物业费未启用 · 管理 ›</span></div>
+          </div>
+          <div class="card">
+            <h3>👥 室友与分摊规则</h3>
+            <div class="row" onclick="nav('s-roommates')" style="cursor:pointer"><span class="lab">室友（未添加）</span><span class="val">点按添加 ›</span></div>
+          </div>
+          <div class="card">
+            <h3>📎 合同附件</h3>
+            <div class="row" onclick="toast('预览：租赁合同.jpg · 可导出原件')" style="cursor:pointer"><span class="lab">🖼️ 租赁合同.jpg</span><span class="val">导出 ›</span></div>
+            <div class="row" onclick="toast('预览：押金收据.pdf · 可导出原件')" style="cursor:pointer"><span class="lab">📕 押金收据.pdf</span><span class="val">导出 ›</span></div>
+            <button class="btn ghost" onclick="toast('拍照 / 相册 / 文件 App 三选一上传')">＋ 添加附件</button>
+          </div>
+          <button class="btn danger" onclick="showSheet('sh-endcontract')">结束这份合同</button>
+        </div>
+      </div>
+
+      <!-- ============ 合同编辑（次级页·分步表单） ============ -->
+      <div class="screen" id="s-cedit">
+        <div class="nav"><span class="back" onclick="back()">‹ 取消</span><span class="title">编辑合同</span><span class="action" onclick="toast('已保存 · 调价自下期生效')">保存</span></div>
+        <div class="content">
+          <div class="form-sec">① 基础信息</div>
+          <div class="card">
+            <div class="f-item"><label>地址 / 备注</label><input class="field" value="幸福小区 3 号楼 502"></div>
+            <div class="f-grid">
+              <div class="f-item"><label>开始日期</label><input class="field" value="2025-11-15"></div>
+              <div class="f-item"><label>结束日期（可空）</label><input class="field" value="2026-11-14"></div>
+            </div>
+            <div class="f-grid">
+              <div class="f-item"><label>月租金（元）</label><input class="field" value="2600"></div>
+              <div class="f-item"><label>押金（元）</label><input class="field" value="5200"></div>
+            </div>
+            <div class="f-item"><label>交租日</label>
+              <div class="chips">
+                <div class="chip on">15 日</div><div class="chip">1 日</div><div class="chip">月末（29~31 自动取月末）</div><div class="chip">＋</div>
+              </div>
+            </div>
+          </div>
+          <div class="form-sec">② 价格</div>
+          <div class="card">
+            <div class="f-grid">
+              <div class="f-item"><label>水单价（元/m³）</label><input class="field" value="5.5"></div>
+              <div class="f-item"><label>电单价（元/kWh）</label><input class="field" value="1.2"></div>
+            </div>
+            <div style="font-size:12px;color:var(--ink2)">💡 修改价格将从下一个账期生效，历史账单不变</div>
+          </div>
+          <div class="form-sec">③ 固定费用项 <span style="font-weight:400;font-size:11px;color:var(--ink2)">（可选，有才启用）</span></div>
+          <div class="card">
+            <div class="row">
+              <span class="lab">🧹 清洁费</span>
+              <span class="val">¥30/月 · <span style="color:var(--green)">✓ 已启用</span> · 删除</span>
+            </div>
+            <div class="row">
+              <span class="lab">🏢 物业费</span>
+              <span class="val"><span style="color:var(--ink2)">未启用</span> · <span style="color:var(--blue)" onclick="showSheet('sh-fixedfee')">＋ 启用并设金额</span></span>
+            </div>
+            <button class="btn ghost" onclick="toast('添加自定义固定项：名称 + 月金额')">＋ 添加其他固定项</button>
+            <div style="font-size:12px;color:var(--ink2)">💡 清洁费 / 物业费为常用预设，逻辑相同：跟合同走、启用才计费、金额自定、改金额自下期生效</div>
+          </div>
+          <div class="form-sec">④ 室友与分摊</div>
+          <div class="card">
+            <div class="row" onclick="nav('s-roommates')" style="cursor:pointer"><span class="lab">管理室友与分摊规则</span><span class="val">未添加 ›</span></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ============ 室友与分摊（次级页） ============ -->
+      <div class="screen" id="s-roommates">
+        <div class="nav"><span class="back" onclick="back()">‹ 返回</span><span class="title">室友与分摊</span><span class="action" onclick="showSheet('sh-addroommate')">＋</span></div>
+        <div class="content">
+          <div class="card" style="margin-bottom:12px">
+            <div class="f-item"><label>租房方式</label>
+              <div class="chips">
+                <div class="chip on" onclick="setRentMode(false,this)">👥 与室友合租</div>
+                <div class="chip" onclick="setRentMode(true,this)">🏠 自己整租</div>
+              </div>
+            </div>
+            <div style="font-size:12px;color:var(--ink2)">整租 = 无室友、不分摊，账单金额即个人支出；合租分摊仅影响「我的应付」，不改账单总额</div>
+          </div>
+          <div id="rm-list" style="display:none">
+            <div style="font-size:12px;color:var(--ink2);margin:4px 2px 10px">每个室友的水费 / 电费规则独立配置：人头均摊 / 固定比例 / 固定金额</div>
+            <div id="rm-user-cards"></div>
+            <div id="rm-demo" style="display:none">
+            <div id="rm-list-cards">
+            <div class="card">
+              <h3>我</h3>
+              <div class="f-item"><label>水费规则</label><div class="chips"><div class="chip on">人头均摊</div><div class="chip">固定比例</div><div class="chip">固定金额</div></div></div>
+              <div class="f-item"><label>电费规则</label><div class="chips"><div class="chip">人头均摊</div><div class="chip on">固定比例 50%</div><div class="chip">固定金额</div></div></div>
+            </div>
+            <div class="card">
+              <h3>小林</h3>
+              <div class="f-item"><label>水费规则</label><div class="chips"><div class="chip on">人头均摊</div><div class="chip">固定比例</div><div class="chip">固定金额</div></div></div>
+              <div class="f-item"><label>电费规则</label><div class="chips"><div class="chip">人头均摊</div><div class="chip on">固定比例 30%</div><div class="chip">固定金额</div></div></div>
+            </div>
+            <div class="card">
+              <h3>阿禾</h3>
+              <div class="f-item"><label>水费规则</label><div class="chips"><div class="chip on">人头均摊</div><div class="chip">固定比例</div><div class="chip">固定金额</div></div></div>
+              <div class="f-item"><label>电费规则</label><div class="chips"><div class="chip">人头均摊</div><div class="chip on">固定比例 20%</div><div class="chip">固定金额</div></div></div>
+            </div>
+            <div style="font-size:12px;color:var(--green);margin:4px 2px">✓ 电费比例合计 100% · 校验通过</div>
+            </div>
+            </div>
+          </div>
+          <div id="rm-solo" style="display:none">
+            <div class="card" style="text-align:center;padding:28px 16px">
+              <div style="font-size:34px">🏠</div>
+              <div style="font-weight:700;margin:8px 0 4px">自己整租 · 不启用分摊</div>
+              <div style="font-size:12px;color:var(--ink2);line-height:1.7">账单全额计入个人支出，统计与图表不受影响<br>之后若转为合租，可随时回来添加室友</div>
+            </div>
+          </div>
+          <div id="rm-empty" style="display:block">
+            <div class="card" style="text-align:center;padding:28px 16px">
+              <div style="font-size:34px">👥</div>
+              <div style="font-weight:700;margin:8px 0 4px">还没有室友</div>
+              <div style="font-size:12px;color:var(--ink2);line-height:1.7">合租请手动添加室友，再为每人配置水 / 电分摊规则<br>分摊只影响「我的应付」，不改账单总额</div>
+              <button class="btn blue" style="margin-top:14px" onclick="showSheet('sh-addroommate')">＋ 添加室友</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ============ 提醒设置（次级页） ============ -->
+      <div class="screen" id="s-remind">
+        <div class="nav"><span class="back" onclick="back()">‹ 返回</span><span class="title">提醒设置</span><span></span></div>
+        <div class="content">
+          <div class="card">
+            <h3>交租提醒</h3>
+            <div class="row"><span class="lab">总开关</span><span class="val strong" id="rem-sw" onclick="toggleRem(this)" style="cursor:pointer">已开启</span></div>
+            <div class="f-item" style="margin-top:10px"><label>提前提醒（可多选）</label>
+              <div class="chips">
+                <div class="chip on" onclick="this.classList.toggle('on')">提前 7 天</div>
+                <div class="chip on" onclick="this.classList.toggle('on')">提前 3 天</div>
+                <div class="chip on" onclick="this.classList.toggle('on')">提前 1 天</div>
+                <div class="chip on" onclick="this.classList.toggle('on')">交租日当天</div>
+              </div>
+            </div>
+            <div class="row"><span class="lab">通知时间</span><span class="val" onclick="showSheet('sh-time')">上午 9:00 ›</span></div>
+          </div>
+          <div class="card">
+            <h3>逾期提醒</h3>
+            <div class="row"><span class="lab">逾期后每日提醒</span><span class="val">开启 · 最长 30 天</span></div>
+            <div style="font-size:12px;color:var(--ink2);margin-top:6px">标记已交后自动清除所有后续逾期通知</div>
+          </div>
+          <div class="card">
+            <h3>合同到期提醒</h3>
+            <div class="row"><span class="lab">提前天数</span><span class="val">30 天（可调 1~90）</span></div>
+          </div>
+          <div style="font-size:12px;color:var(--ink2);margin:4px 2px">iOS 限制：每账单最多 5 条通知；系统全局 pending 上限 64 条内规划</div>
+        </div>
+      </div>
+
+      <!-- ============ 换表例外（次级页） ============ -->
+      <div class="screen" id="s-replace">
+        <div class="nav"><span class="back" onclick="back()">‹ 返回</span><span class="title">换表登记</span><span></span></div>
+        <div class="content">
+          <div class="notice">⚠ 检测到新读数小于上次读数，通常是换了新表。请登记旧表止数与新表底数，用量将分段计算。</div>
+          <div class="card">
+            <div class="f-item"><label>旧表止数（读数日当天）</label><input class="field" value="1075.6"></div>
+            <div class="f-item"><label>新表底数</label><input class="field" value="0.0"></div>
+            <div class="f-item"><label>换表日期</label><input class="field" value="2026-12-05"></div>
+            <div class="f-item"><label>备注</label><textarea class="field" placeholder="例如：水表老化，房东统一更换"></textarea></div>
+          </div>
+          <div class="card">
+            <h3>本期用量计算预览</h3>
+            <div class="kv"><span>旧表段用量</span><b>1075.6 → 1086.4 = 10.8 m³</b></div>
+            <div class="kv"><span>新表段用量</span><b>0 → 12.6 = 12.6 m³</b></div>
+            <div class="kv"><span>合计计费用量</span><b style="color:var(--blue)">23.4 m³</b></div>
+          </div>
+          <button class="btn" onclick="toast('换表已登记并生成 meter_event，本期按分段用量计费')">保存换表记录</button>
+        </div>
+      </div>
+
+      <!-- ============ 手动补录历史账单（次级页） ============ -->
+      <div class="screen" id="s-import-manual">
+        <div class="nav"><span class="back" onclick="back()">‹ 返回</span><span class="title">手动补录</span><span></span></div>
+        <div class="content">
+          <div class="notice">🕘 补录历史账单：默认标记「已交」，不计入提醒；补录月份已有账单时会提示合并或跳过</div>
+          <div class="card">
+            <div class="f-grid">
+              <div class="f-item"><label>账单月份</label><input class="field" value="2026-07"></div>
+              <div class="f-item"><label>交租日</label><input class="field" value="2026-07-15"></div>
+            </div>
+            <div class="f-item"><label>基本房租（元）</label><input class="field" value="2600"></div>
+            <div class="f-grid">
+              <div class="f-item"><label>水用量（m³，可空）</label><input class="field" value="9.9"></div>
+              <div class="f-item"><label>水费（元）</label><input class="field" value="54.4"></div>
+            </div>
+            <div class="f-grid">
+              <div class="f-item"><label>电用量（kWh，可空）</label><input class="field" value="116.8"></div>
+              <div class="f-item"><label>电费（元）</label><input class="field" value="140.1"></div>
+            </div>
+            <div class="f-item"><label>固定费用（元，可空）</label><input class="field" value="30" placeholder="清洁费 / 物业费 / 网费等合计"></div>
+            <div class="f-item"><label>状态</label>
+              <div class="chips"><div class="chip on">已交</div><div class="chip">待交</div><div class="chip">逾期</div></div>
+            </div>
+            <div class="f-item"><label>备注（可空）</label><input class="field" placeholder="例如：7 月房东少收 50 元"></div>
+          </div>
+          <div class="card">
+            <h3>本单合计</h3>
+            <div class="kv"><span>房租 + 水费 + 电费 + 固定</span><b style="color:var(--blue)">¥2,824.5</b></div>
+          </div>
+          <button class="btn" onclick="back();toast('已补录 2026-07 账单 ¥2,824.5 · 统计已更新')">保存补录</button>
+        </div>
+      </div>
+
+      <!-- ============ 弹窗层（共享遮罩） ============ -->
+      <div class="mask" id="mask" onclick="closeSheet()"></div>
+
+      <!-- 标记已交 -->
+      <div class="sheet" id="sh-pay">
+        <div class="grip"></div>
+        <div class="sh-title">标记已交<small>11月账单 · 应付 ¥2,712.9</small></div>
+        <div class="sh-body">
+          <label>实付金额</label>
+          <input class="field" id="pay-amt" value="2712.9" inputmode="decimal" style="margin-bottom:14px">
+          <label>支付方式</label>
+          <div class="pay-list" id="pay-list">
+            <div class="opt on" onclick="paySel(this)">💳 微信支付</div>
+            <div class="opt" onclick="paySel(this)">🅰️ 支付宝</div>
+            <div class="opt" onclick="paySel(this)">🏦 银行转账</div>
+            <div class="opt" onclick="paySel(this)">💵 现金</div>
+            <div class="opt" onclick="paySel(this)">✏️ 其他</div>
+          </div>
+          <label>支付日期</label>
+          <input class="field" value="2026-11-14" style="margin-bottom:14px">
+          <label>转账 / 打款截图 <span style="font-weight:400">（可选）</span></label>
+          <div class="photo-box" style="margin-bottom:6px">
+            <div class="photo-thumb" id="pay-proof" style="display:none" onclick="toast('预览截图 · 可删除更换')">
+              <div class="fake-img">🧾</div>
+              <div class="wm">🧾 转账截图<br><b>¥2,712.9 · 11-14</b></div>
+            </div>
+            <div class="photo-add" id="pay-proof-add" onclick="addProof()"><span class="pa-ic">📷</span>添加截图<br><span style="font-size:10px">相册选取 · 存档备查</span></div>
+          </div>
+          <div style="font-size:12px;color:var(--ink2);margin-bottom:8px">💡 系统将自动取消该账单的所有待发提醒</div>
+          <button class="btn green" onclick="doPay()">确认已交</button>
+        </div>
+      </div>
+
+      <!-- 手动调整 -->
+      <div class="sheet" id="sh-adjust">
+        <div class="grip"></div>
+        <div class="sh-title">手动调整金额<small>调整将留痕并可随时撤销</small></div>
+        <div class="sh-body">
+          <label>调整类型</label>
+          <div class="pay-list">
+            <div class="opt on" onclick="paySel(this)">➖ 减免 · 减少应付</div>
+            <div class="opt" onclick="paySel(this)">➕ 补收 · 增加应付</div>
+          </div>
+          <label>金额（元）</label>
+          <input class="field" value="123.5" inputmode="decimal" style="margin-bottom:14px">
+          <label>说明</label>
+          <textarea class="field" placeholder="例如：11 月房东减免半个月清洁费与水费">11 月房东减免半个月清洁费与水费</textarea>
+          <div style="font-size:12px;color:var(--ink2);margin:4px 2px 10px;line-height:1.7">💡 减免 = 房东优惠/抹零等，应付减少；补收 = 漏计的费用，应付增加<br>🔍 读数录错了？去「抄表记录」改读数即可，金额会自动重算，不要在这里手工改</div>
+          <button class="btn" onclick="closeSheet();toast('已调整：应付变为 ¥2,712.9（调整记录可撤销）')">应用调整</button>
+        </div>
+      </div>
+
+      <!-- 改价 -->
+      <div class="sheet" id="sh-price">
+        <div class="grip"></div>
+        <div class="sh-title">修改单价<small>新价格自下一个账期生效，历史账单不变</small></div>
+        <div class="sh-body">
+          <div class="f-grid" style="grid-template-columns:1fr 1fr;gap:12px">
+            <div class="f-item"><label>水单价（元/m³）</label><input class="field" value="5.5"></div>
+            <div class="f-item"><label>电单价（元/kWh）</label><input class="field" value="1.2"></div>
+          </div>
+          <div class="kv"><span>生效账期</span><b>01月账期（12.15 起）</b></div>
+          <div class="kv"><span>当前单价</span><b>水 ¥5.5 · 电 ¥1.2</b></div>
+          <div style="font-size:12px;color:var(--ink2);margin:10px 2px">💡 价格历史完整保留（price_history），统计图表会按各期实际单价计算</div>
+          <button class="btn" onclick="closeSheet();toast('已保存：新单价自 01 月账期生效')">保存新单价</button>
+        </div>
+      </div>
+
+      <!-- 账单筛选 -->
+      <div class="sheet" id="sh-filter">
+        <div class="grip"></div>
+        <div class="sh-title">筛选账单</div>
+        <div class="sh-body">
+          <label>状态（可多选）</label>
+          <div class="chips">
+            <div class="chip on">待交</div><div class="chip on">已交</div><div class="chip">逾期</div><div class="chip">未计费</div>
+          </div>
+          <label style="margin-top:14px">年份</label>
+          <div class="chips">
+            <div class="chip on">2026</div><div class="chip">2025</div><div class="chip">全部</div>
+          </div>
+          <label style="margin-top:14px">合同</label>
+          <div class="chips">
+            <div class="chip on">幸福小区 502</div><div class="chip">老小区 201</div>
+          </div>
+          <button class="btn" onclick="closeSheet();toast('筛选已应用')">应用</button>
+          <button class="btn ghost" onclick="closeSheet();toast('已重置')">重置</button>
+        </div>
+      </div>
+
+      <!-- 分享 -->
+      <div class="sheet" id="sh-share">
+        <div class="grip"></div>
+        <div class="sh-title">分享月账单</div>
+        <div class="sh-body">
+          <div class="card" style="background:var(--bg);box-shadow:none;font-size:13px;line-height:1.9">
+            <b>📄 11 月房租账单</b><br>
+            幸福小区 3 号楼 502 · 10.15 ~ 11.14<br>
+            房租 ¥2,600 + 水 ¥59.4 + 电 ¥147 + 清洁 ¥30<br>
+            小计 ¥2,836.4 − 减免 ¥123.5 = <b style="color:var(--blue)">应付 ¥2,712.9</b><br>
+            已交 · 11-14 微信支付
+          </div>
+          <div class="chips" style="margin-top:12px">
+            <div class="chip on">含分摊明细</div><div class="chip">含抄表照片</div><div class="chip">含调整记录</div>
+          </div>
+          <div style="font-size:12px;color:var(--ink2);margin:8px 2px">💡 生成纯文本卡片 → 微信 / 邮件 / 复制；室友分摊版自动隐藏房东信息</div>
+          <button class="btn" onclick="closeSheet();toast('已唤起系统分享面板（微信/邮件/复制）')">分享</button>
+        </div>
+      </div>
+
+      <!-- 导出 CSV -->
+      <div class="sheet" id="sh-export">
+        <div class="grip"></div>
+        <div class="sh-title">导出账单 CSV</div>
+        <div class="sh-body">
+          <label>导出范围</label>
+          <div class="chips">
+            <div class="chip on">当前合同全部</div><div class="chip">今年</div><div class="chip">全部历史</div>
+          </div>
+          <label style="margin-top:14px">包含列</label>
+          <div class="chips">
+            <div class="chip on">账期</div><div class="chip on">各分项金额</div><div class="chip on">用量</div><div class="chip on">单价</div><div class="chip on">状态</div><div class="chip">分摊明细</div>
+          </div>
+          <div style="font-size:12px;color:var(--ink2);margin:10px 2px">💡 UTF-8 BOM 编码，Excel 直接打开不乱码</div>
+          <button class="btn" onclick="closeSheet();toast('已导出 → 分享面板（存储到文件 / 发送）')">导出</button>
+        </div>
+      </div>
+
+      <!-- 恢复备份 -->
+      <div class="sheet" id="sh-restore">
+        <div class="grip"></div>
+        <div class="sh-title">从备份恢复<small>恢复前会先自动做一次本地安全备份</small></div>
+        <div class="sh-body">
+          <div class="kv"><span>iCloud 自动备份</span><b>今日 08:12 · 6 账单 / 2 合同</b></div>
+          <div class="kv"><span>手动 JSON 备份</span><b>2026-11-30 22:10</b></div>
+          <div style="font-size:13px;color:var(--red);margin:14px 2px">⚠ 恢复将覆盖当前数据（照片与附件同样覆盖）</div>
+          <button class="btn danger" onclick="closeSheet();toast('已创建安全备份 → 开始恢复…')">选择此备份并恢复</button>
+        </div>
+      </div>
+    </div>
+    <div class="toast" id="toast"></div>
+    <div class="tabbar">
+      <div class="tab on" data-t="home" onclick="tab(this,'s-home')"><span class="ic">🏠</span>首页</div>
+      <div class="tab" data-t="bills" onclick="tab(this,'s-bills')"><span class="ic">📋</span>账单</div>
+      <div class="tab" data-t="stats" onclick="tab(this,'s-stats')"><span class="ic">📊</span>统计</div>
+      <div class="tab" data-t="me" onclick="tab(this,'s-me')"><span class="ic">⚙️</span>我的</div>
+    </div>
+  </div>
+</div>
+
+      <!-- 生成账单确认 -->
+      <div class="sheet" id="sh-gen">
+        <div class="grip"></div>
+        <div class="sh-title">生成 12 月账单<small>11.15 ~ 12.14 · 交租日 12-15</small></div>
+        <div class="sh-body">
+          <div class="kv"><span>基本房租</span><b>¥2,600.0</b></div>
+          <div class="kv"><span>水费</span><b id="g-w">¥59.4</b></div>
+          <div class="kv"><span>电费</span><b id="g-e">¥147.0</b></div>
+          <div class="kv"><span>清洁费（合同固定项）</span><b>¥30.0</b></div>
+          <div class="kv"><span>物业费（未启用）</span><b>—</b></div>
+          <div class="kv"><span>本单合计</span><b style="color:var(--blue)" id="g-t">¥2,836.4</b></div>
+          <div style="font-size:12px;color:var(--ink2);margin:12px 2px">💡 金额取自当前录入的读数（未输入时按演示读数 1086.4 / 4521.3）；生成后账单状态为「待交」，并自动排程提醒：提前 3 天 / 1 天 / 当天（各 09:00）</div>
+          <button class="btn" onclick="closeSheet();toast('12月账单已生成（待交）· 提醒已排程')">确认生成</button>
+        </div>
+      </div>
+
+      <!-- 启用固定项（物业费等） -->
+      <div class="sheet" id="sh-fixedfee">
+        <div class="grip"></div>
+        <div class="sh-title">启用固定费用项<small>清洁费 / 物业费 / 自定义 · 跟合同走</small></div>
+        <div class="sh-body">
+          <label>项目名称</label>
+          <div class="chips" style="margin-bottom:10px">
+            <div class="chip on" onclick="chipOnly(this)">🏢 物业费</div>
+            <div class="chip" onclick="chipOnly(this)">🧹 清洁费</div>
+            <div class="chip" onclick="chipOnly(this)">🌐 网费</div>
+            <div class="chip" onclick="chipOnly(this)">✏️ 自定义</div>
+          </div>
+          <label>月金额（元）</label>
+          <input class="field" value="120" inputmode="decimal" style="margin-bottom:10px">
+          <div style="font-size:12px;color:var(--ink2);margin-bottom:8px">💡 启用后自下一账期计入月账单；历史账单不回溯；关闭后同样自下期停止计费</div>
+          <button class="btn green" onclick="closeSheet();toast('物业费已启用：¥120/月 · 自下期生效')">确认启用</button>
+          <button class="btn ghost" onclick="closeSheet()">取消</button>
+        </div>
+      </div>
+
+      <!-- 拍照上传（水印说明） -->
+      <div class="sheet" id="sh-photo">
+        <div class="grip"></div>
+        <div class="sh-title">拍照 / 上传读数照片</div>
+        <div class="sh-body">
+          <div class="kv"><span>拍摄来源</span><b>相机（推荐）/ 相册</b></div>
+          <div class="kv"><span>时间水印</span><b>自动叠加拍摄时间 · 不可关闭</b></div>
+          <div class="kv"><span>读数水印</span><b>自动叠加当前录入读数</b></div>
+          <div class="kv"><span>位置水印</span><b style="color:var(--green)">默认关闭（可在设置开启）</b></div>
+          <div class="kv"><span>相册选图</span><b>无拍摄时间时以录入时间为准</b></div>
+          <div style="font-size:12px;color:var(--ink2);margin:12px 2px">💡 照片存本机沙盒并随 iCloud 备份；分享账单时可选择附带照片</div>
+          <button class="btn" onclick="closeSheet();takePhoto(curMeter==='e'?'e':'w')">📷 打开相机</button>
+          <button class="btn ghost" onclick="closeSheet();toast('从相册选择 → 按录入时间打水印')">🖼️ 从相册选择</button>
+        </div>
+      </div>
+
+      <!-- 结束合同 -->
+      <div class="sheet" id="sh-endcontract">
+        <div class="grip"></div>
+        <div class="sh-title">结束合同<small>幸福小区 502 · 2026-11-14 到期</small></div>
+        <div class="sh-body">
+          <div style="font-size:13px;color:var(--ink2);line-height:1.8;margin-bottom:6px">
+            结束后将自动：
+            <br>1. 冻结该合同全部账单与读数（只读）
+            <br>2. 生成最后一期账单（可按非整月折算）
+            <br>3. 提示登记押金退还状态
+            <br>4. 允许立即新建合同（衔接月自动对齐）
+          </div>
+          <div class="f-item"><label>实际结束日期</label><input class="field" value="2026-11-14"></div>
+          <button class="btn danger" onclick="closeSheet();toast('合同已结束 · 历史数据只读 · 可新建合同了')">确认结束</button>
+          <button class="btn ghost" onclick="closeSheet()">取消</button>
+        </div>
+      </div>
+
+      <!-- 通知时间选择 -->
+      <div class="sheet" id="sh-time">
+        <div class="grip"></div>
+        <div class="sh-title">通知时间<small>每日提醒统一在此时间发出</small></div>
+        <div class="sh-body">
+          <div class="pay-list">
+            <div class="opt" onclick="paySel(this)">🕗 上午 8:00</div>
+            <div class="opt on" onclick="paySel(this)">🕘 上午 9:00（默认）</div>
+            <div class="opt" onclick="paySel(this)">🕙 上午 10:00</div>
+            <div class="opt" onclick="paySel(this)">🕖 傍晚 18:00</div>
+          </div>
+          <button class="btn" onclick="closeSheet();toast('通知时间已更新')">确定</button>
+        </div>
+      </div>
+
+      <!-- 押金管理 -->
+      <div class="sheet" id="sh-deposit">
+        <div class="grip"></div>
+        <div class="sh-title">押金管理<small>幸福小区 502 · 当前 ¥5,200</small></div>
+        <div class="sh-body">
+          <div class="f-grid">
+            <div class="f-item"><label>押金金额（元）</label><input class="field" value="5200"></div>
+            <div class="f-item"><label>缴纳日期</label><input class="field" value="2025-11-15"></div>
+          </div>
+          <label>当前状态</label>
+          <div class="pay-list">
+            <div class="opt on" onclick="paySel(this)">✅ 已交（我方已付给房东）</div>
+            <div class="opt" onclick="paySel(this)">🟡 部分退还</div>
+            <div class="opt" onclick="paySel(this)">💰 全额已退</div>
+            <div class="opt" onclick="paySel(this)">❌ 未退（纠纷中）</div>
+          </div>
+          <div class="f-item"><label>退还金额（可空）</label><input class="field" placeholder="退还时填写，如 4900"></div>
+          <div class="f-item"><label>备注（可空）</label><input class="field" placeholder="例如：扣 300 元墙面修补费"></div>
+          <div style="font-size:12px;color:var(--ink2);margin-bottom:8px">💡 合同结束时 app 会主动提示登记押金退还</div>
+          <button class="btn" onclick="closeSheet();toast('押金信息已更新')">保存</button>
+        </div>
+      </div>
+
+      <!-- 租期调整 -->
+      <div class="sheet" id="sh-term">
+        <div class="grip"></div>
+        <div class="sh-title">调整租期<small>调整后账期自动重新对齐</small></div>
+        <div class="sh-body">
+          <div class="f-grid">
+            <div class="f-item"><label>开始日期</label><input class="field" value="2025-11-15"></div>
+            <div class="f-item"><label>结束日期（可空）</label><input class="field" value="2026-11-14"></div>
+          </div>
+          <div class="f-item"><label>续租：更新结束日期</label>
+            <div class="chips">
+              <div class="chip" onclick="chipOnly(this)">续 1 年 → 2027-11-14</div>
+              <div class="chip" onclick="chipOnly(this)">续半年 → 2027-05-14</div>
+              <div class="chip" onclick="chipOnly(this)">自定义</div>
+            </div>
+          </div>
+          <div style="font-size:12px;color:var(--ink2);margin-bottom:8px">💡 缩短租期时，已生成的未来账单将被收回重算；合同到期提醒随新日期自动重排</div>
+          <button class="btn" onclick="closeSheet();toast('租期已调整 · 账期与提醒已重排')">保存</button>
+        </div>
+      </div>
+
+      <!-- 交租日修改 -->
+      <div class="sheet" id="sh-payday">
+        <div class="grip"></div>
+        <div class="sh-title">修改交租日<small>从下一个账期起生效</small></div>
+        <div class="sh-body">
+          <div class="f-item"><label>每月交租日</label>
+            <div class="chips">
+              <div class="chip" onclick="chipOnly(this)">1 日</div><div class="chip on" onclick="chipOnly(this)">15 日</div>
+              <div class="chip" onclick="chipOnly(this)">20 日</div><div class="chip" onclick="chipOnly(this)">月末（29~31 自动取月末）</div>
+            </div>
+          </div>
+          <div style="font-size:12px;color:var(--ink2);margin-bottom:8px">💡 已生成的 12 月账单（交租日 12-15）保持不变，自 1 月账期起改为新交租日，提醒随之重排</div>
+          <button class="btn" onclick="closeSheet();toast('交租日已改为每月 15 日 · 下期生效')">保存</button>
+        </div>
+      </div>
+
+      <!-- 添加室友 -->
+      <div class="sheet" id="sh-addroommate">
+        <div class="grip"></div>
+        <div class="sh-title">添加室友<small>合租请根据实际情况手动添加</small></div>
+        <div class="sh-body">
+          <div class="f-item"><label>姓名 / 称呼</label>
+            <input class="field" id="arm-name" placeholder="如：小林">
+          </div>
+          <div class="f-item"><label>备注（可选）</label>
+            <input class="field" placeholder="如：主卧 · 2026-09 入住">
+          </div>
+          <div style="font-size:12px;color:var(--ink2);margin-bottom:8px">💡 添加后可为 TA 单独配置水 / 电分摊规则（人头均摊 / 固定比例 / 固定金额）；删除室友不影响历史账单</div>
+          <button class="btn blue" onclick="addRoommate()">添加</button>
+          <button class="btn ghost" onclick="demoFill()">载入演示室友（原型演示用）</button>
+        </div>
+      </div>
+
+      <!-- 历史账单导入 -->
+      <div class="sheet" id="sh-import">
+        <div class="grip"></div>
+        <div class="sh-title">导入历史账单<small>补录旧账，统计图才完整</small></div>
+        <div class="sh-body">
+          <div style="font-size:13px;color:var(--ink2);line-height:1.8;margin-bottom:10px">
+            两种方式：<br>① <b>CSV 导入</b>：选文件 → 列映射 → 预览校验 → 写入<br>② <b>手动逐条</b>：适合只补几个月的散账
+          </div>
+          <button class="btn" onclick="closeSheet();showSheet('sh-import-csv')">📄 从 CSV 文件导入</button>
+          <button class="btn ghost" onclick="closeSheet();nav('s-import-manual')">✏️ 手动补录一条账单</button>
+        </div>
+      </div>
+
+      <!-- CSV 导入向导 -->
+      <div class="sheet" id="sh-import-csv">
+        <div class="grip"></div>
+        <div class="sh-title">CSV 导入 · 列映射<small>示例文件：rent_2026.csv · 12 行</small></div>
+        <div class="sh-body">
+          <div class="kv"><span>月份</span><b>→ 2026-01</b></div>
+          <div class="kv"><span>房租</span><b>→ ¥2,600（自动识别）</b></div>
+          <div class="kv"><span>水量 / 水费</span><b>→ 用量列 ✕ 单价，或直接金额</b></div>
+          <div class="kv"><span>电量 / 电费</span><b>→ 用量列 ✕ 单价，或直接金额</b></div>
+          <div class="kv"><span>状态</span><b>→ 默认「已交」，可改</b></div>
+          <div style="font-size:12px;color:var(--ink2);margin:10px 0 4px">预览：12 条全部通过校验（金额格式、日期、状态）<br>⚠ 已存在同月份账单的行将跳过，不重复写入</div>
+          <button class="btn green" onclick="closeSheet();toast('已导入 11 条 · 跳过 1 条重复 · 统计已更新')">确认导入</button>
+          <button class="btn ghost" onclick="closeSheet()">取消</button>
+        </div>
+      </div>
+<script>
+/* ====== 演示数据（假数据） ====== */
+const bills=[
+  {id:1,period:'11月账期 · 10.15 ~ 11.14',due:'11-15',total:2712.9,status:'paid',tag:''},
+  {id:2,period:'10月账期 · 09.15 ~ 10.14',due:'10-15',total:2650.0,status:'paid',tag:''},
+  {id:3,period:'09月账期 · 08.15 ~ 09.14',due:'09-15',total:2760.0,status:'paid',tag:'非整月'},
+  {id:4,period:'12月账期 · 11.15 ~ 12.14',due:'12-15',total:'—',status:'upcoming',tag:'读数未录'},
+  {id:5,period:'01月账期 · 12.15 ~ 01.14',due:'01-15',total:'—',status:'upcoming',tag:'未计费'},
+];
+const meta={paid:{cls:'b-paid',txt:'已交'},pending:{cls:'b-pending',txt:'待交'},overdue:{cls:'b-overdue',txt:'逾期'},upcoming:{cls:'b-upcoming',txt:'未计费'}};
+let filter='all';
+
+/* ====== 导航 ====== */
+const stack=['s-home'];
+function show(id){document.querySelectorAll('.screen').forEach(s=>s.classList.remove('active'));document.getElementById(id).classList.add('active');window.scrollTo(0,0);}
+function tab(el,id){document.querySelectorAll('.tab').forEach(t=>t.classList.remove('on'));el.classList.add('on');show(id);stack.length=0;stack.push(id);}
+function nav(id){stack.push(id);show(id);}
+function back(){if(stack.length>1)stack.pop();show(stack[stack.length-1]);}
+let toastTimer;
+function toast(msg){const t=document.getElementById('toast');t.textContent=msg;t.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.classList.remove('show'),2200);}
+function toggleRem(el){el.textContent=el.textContent.includes('开启')?'已关闭':'已开启';toast(el.textContent.includes('开启')?'提醒已开启':'提醒已关闭');}
+function toggleTrend(){const m=document.getElementById('trend-mode');const alt=m.textContent.includes('金额');m.textContent=alt?'金额 ⇄ 用量 ¥':'金额 ¥ ⇄ 用量';drawLine(alt);}
+
+/* ====== 弹窗 ====== */
+let curSheet=null,curMeter='w';
+function showSheet(id){curSheet=id;const s=document.getElementById(id);document.getElementById('stage').appendChild(s);s.classList.add('sheet-open');document.getElementById('mask').classList.add('show');}
+function closeSheet(){document.getElementById('mask').classList.remove('show');if(curSheet){const s=document.getElementById(curSheet);if(s)s.classList.remove('sheet-open');curSheet=null;}}
+function paySel(el){el.parentElement.querySelectorAll('.opt').forEach(o=>o.classList.remove('on'));el.classList.add('on');}
+/* 单选 chips（默认选中项互斥，如交租日） */
+function chipOnly(chip){chip.parentElement.querySelectorAll('.chip').forEach(c=>c.classList.remove('on'));chip.classList.add('on');}
+/* 整租/合租切换：整租隐藏室友列表，合租恢复 */
+let soloMode=false;
+function setRentMode(solo,chip){soloMode=solo;chip.parentElement.querySelectorAll('.chip').forEach(c=>c.classList.remove('on'));chip.classList.add('on');
+  document.getElementById('rm-list').style.display=(solo||!hasRoommates)?'none':'block';
+  document.getElementById('rm-solo').style.display=solo?'block':'none';
+  document.getElementById('rm-empty').style.display=(!solo&&!hasRoommates)?'block':'none';
+  toast(solo?'已切换为整租：不启用分摊':'已切换为合租：请手动添加室友');}
+/* 室友手动添加（演示）：初始无室友，从空态或右上角 ＋ 添加 */
+let hasRoommates=false;
+function addRoommate(){
+  const name=document.getElementById('arm-name').value.trim()||'新室友';
+  hasRoommates=true;
+  document.getElementById('rm-empty').style.display='none';
+  document.getElementById('rm-list').style.display='block';
+  const card=document.createElement('div');card.className='card';card.style.marginBottom='12px';
+  card.innerHTML='<h3>'+name+'</h3>'
+   +'<div class="f-item"><label>水费规则</label><div class="chips"><div class="chip on">人头均摊</div><div class="chip">固定比例</div><div class="chip">固定金额</div></div></div>'
+   +'<div class="f-item"><label>电费规则</label><div class="chips"><div class="chip on">人头均摊</div><div class="chip">固定比例</div><div class="chip">固定金额</div></div></div>';
+  document.getElementById('rm-user-cards').appendChild(card);
+  updateSplitDemo();closeSheet();toast('已添加「'+name+'」· 请配置分摊规则');
+}
+/* 演示辅助：载入三人样例（仅原型，便于查看分摊演示卡） */
+function demoFill(){
+  hasRoommates=true;document.getElementById('rm-empty').style.display='none';document.getElementById('rm-list').style.display='block';
+  document.getElementById('rm-demo').style.display='block';
+  document.getElementById('split-demo').style.display='block';document.getElementById('split-empty').style.display='none';
+  document.getElementById('split-count').textContent='3 人演示数据';
+  closeSheet();toast('已载入演示室友（原型演示用）');
+}
+/* 账单详情分摊卡：随室友添加状态切换 */
+function updateSplitDemo(){
+  document.getElementById('split-demo').style.display='none';
+  const empty=document.getElementById('split-empty');
+  empty.style.display='block';
+  empty.innerHTML='已添加室友 · 分摊规则配置并保存后，此处显示每期分摊明细<br><span onclick="nav(\'s-roommates\')" style="color:var(--blue);cursor:pointer">去配置规则 ›</span>';
+  document.getElementById('split-count').textContent='规则待配置';
+}
+function doPay(){closeSheet();const st=document.getElementById('b-status');st.className='badge b-paid';st.textContent='已交 · 刚刚 · '+document.getElementById('pay-amt').value+' 元';toast('已记录实付 ¥'+document.getElementById('pay-amt').value+' · 后续提醒已清除'+(proofAdded?' · 截图已存档':''));}
+/* 转账截图（可选）：添加后缩略图替换入口 */
+let proofAdded=false;
+function addProof(){proofAdded=true;document.getElementById('pay-proof').style.display='flex';document.getElementById('pay-proof-add').style.display='none';toast('截图已添加（可选存档）· 确认后随账单保存');}
+
+/* ====== 拍照（模拟水印效果） ====== */
+function takePhoto(m){curMeter=m;const th=document.getElementById(m+'-photo'),add=document.getElementById(m+'-photo-add');
+  th.style.display='flex';add.style.display='none';
+  document.getElementById(m+'-wm-time').textContent='2026-12-05 09:1'+(m==='w'?'2':'3');
+  const v=document.getElementById(m+'-read').value;
+  document.getElementById(m+'-wm-val').textContent=v||('待填');
+  toast(m==='w'?'💧 水表照片已添加（水印：时间+读数）':'⚡ 电表照片已添加（水印：时间+读数）');
+  calc();}
+
+/* ====== 账单列表 ====== */
+function renderBills(){
+  const box=document.getElementById('bill-list');
+  const list=bills.filter(b=>filter==='all'||b.status===filter);
+  box.innerHTML=list.map(b=>`
+    <div class="card" style="cursor:pointer" onclick="nav('s-bill')">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+        <div style="min-width:0"><b>${b.period}</b> ${b.tag?`<span class="badge b-partial">${b.tag}</span>`:''}</div>
+        <span class="badge ${meta[b.status].cls}">${meta[b.status].txt}</span>
+      </div>
+      <div style="display:flex;justify-content:space-between;align-items:baseline">
+        <span style="font-size:12px;color:var(--ink2)">交租日 ${b.due}</span>
+        <span style="font-size:20px;font-weight:800">${b.total==='—'?b.total:'¥'+b.total.toFixed(1)}</span>
+      </div>
+    </div>`).join('');
+}
+function filterBills(f,el){filter=f;document.querySelectorAll('#bill-filter button').forEach(b=>b.classList.remove('on'));el.classList.add('on');renderBills();}
+
+/* ====== 首页小账单条 ====== */
+document.getElementById('home-bills').innerHTML=bills.slice(1,5).map(b=>`
+  <div class="stat-card" style="min-width:120px;box-shadow:none;background:var(--bg);cursor:pointer" onclick="tab(document.querySelectorAll('.tab')[1],'s-bills')">
+    <div class="k">${b.period.slice(0,4)}账单</div>
+    <div class="v" style="font-size:16px">${b.total==='—'?b.total:'¥'+b.total.toFixed(0)}</div>
+    <span class="badge ${meta[b.status].cls}" style="margin-top:6px">${meta[b.status].txt}</span>
+  </div>`).join('');
+
+/* ====== 堆叠柱状图（近6期） ====== */
+const periods=['06月','07月','08月','09月','10月','11月'];
+const data=[[2600,54.2,140.1,30],[2600,48.0,131.5,30],[2600,63.8,168.0,30],[2600,59.4,147.0,30],[2600,52.1,138.9,30],[2600,62.5,156.3,30]];
+const colors=['var(--rent)','var(--water)','var(--elec)','var(--fixed)'];
+const max=Math.max(...data.map(r=>r.reduce((a,b)=>a+b)));
+document.getElementById('bar-chart').innerHTML=periods.map((p,i)=>{
+  const segs=data[i].map((v,j)=>`<div class="seg-b" style="height:${(v/max*118).toFixed(0)}px;background:${colors[j]}"></div>`).join('');
+  return `<div class="bar-g" onclick="nav('s-bill')"><div class="bars">${segs}</div><div class="xl">${p}</div></div>`;
+}).join('');
+
+/* ====== 水电折线图（SVG） ====== */
+function drawLine(amountMode){
+  const w=[54.2,48,63.8,59.4,52.1,62.5],e=[140.1,131.5,168,147,138.9,156.3];
+  const w2=[9.9,8.7,11.6,10.8,9.5,11.4],e2=[116.8,109.6,140,122.5,115.8,130.2];
+  const A=amountMode?{a:w,b:e,max:170}:{a:w2,b:e2,max:145};
+  const pts=arr=>arr.map((v,i)=>`${20+i*60},${140-(v/A.max*120).toFixed(1)}`).join(' ');
+  document.getElementById('line-chart').innerHTML=`
+    <line x1="12" y1="140" x2="330" y2="140" stroke="var(--sep)"/>
+    <polyline points="${pts(A.a)}" fill="none" stroke="var(--water)" stroke-width="2.5" stroke-linejoin="round"/>
+    <polyline points="${pts(A.b)}" fill="none" stroke="var(--elec)" stroke-width="2.5" stroke-linejoin="round"/>
+    ${A.a.map((v,i)=>`<circle cx="${20+i*60}" cy="${(140-(v/A.max*120)).toFixed(1)}" r="3.5" fill="var(--card)" stroke="var(--water)" stroke-width="2"/>`).join('')}
+    ${A.b.map((v,i)=>`<circle cx="${20+i*60}" cy="${(140-(v/A.max*120)).toFixed(1)}" r="3.5" fill="${i===2?'var(--orange)':'var(--card)'}" stroke="${i===2?'#fff':'var(--elec)'}" stroke-width="2"/>`).join('')}
+    ${periods.map((p,i)=>`<text x="${20+i*60}" y="149" font-size="9" fill="var(--ink2)" text-anchor="middle">${p}</text>`).join('')}
+    <text x="${20+2*60}" y="${(140-(168/A.max*120)-10).toFixed(1)}" font-size="10" fill="var(--orange)" text-anchor="middle">❗</text>`;
+  document.getElementById('trend-legend').innerHTML=amountMode
+    ?'<span><i style="background:var(--water)"></i>水费</span><span><i style="background:var(--elec)"></i>电费</span><span>❗ 异常月标记（>近3期均值×1.5）</span>'
+    :'<span><i style="background:var(--water)"></i>用水 m³</span><span><i style="background:var(--elec)"></i>用电 kWh</span><span>❗ 异常月标记</span>';
+}
+drawLine(true);
+
+/* ====== 录读数实时计费 + 联动生成弹窗/水印 ====== */
+function num(id){const v=parseFloat(document.getElementById(id).value);return isNaN(v)?null:v;}
+function calc(){
+  const w=num('w-read'),e=num('e-read');
+  const wu=w===null?null:Math.max(0,w-1075.6), eu=e===null?null:Math.max(0,e-4398.8);
+  const wf=wu===null?0:wu*5.5, ef=eu===null?0:eu*1.2;
+  document.getElementById('w-prev').innerHTML=w===null?'尚未输入 · 水单价 ¥5.5/m³':`1075.6 → ${w.toFixed(1)} · 用量 <b>${wu.toFixed(1)} m³</b> × ¥5.5 = <b>¥${wf.toFixed(1)}</b>`;
+  document.getElementById('e-prev').innerHTML=e===null?'尚未输入 · 电单价 ¥1.2/kWh':`4398.8 → ${e.toFixed(1)} · 用量 <b>${eu.toFixed(1)} kWh</b> × ¥1.2 = <b>¥${ef.toFixed(1)}</b>`;
+  document.getElementById('p-w').textContent='¥'+wf.toFixed(1);
+  document.getElementById('p-e').textContent='¥'+ef.toFixed(1);
+  const t=2600+wf+ef+30;
+  document.getElementById('p-t').textContent='¥'+t.toFixed(1);
+  document.getElementById('g-w').textContent=w===null?'待输入':'¥'+wf.toFixed(1);
+  document.getElementById('g-e').textContent=e===null?'待输入':'¥'+ef.toFixed(1);
+  document.getElementById('g-t').textContent='¥'+t.toFixed(1);
+  document.getElementById('e-anom').style.display=(eu!==null&&eu>140*1.15)?'flex':'none';
+  if(w!==null&&document.getElementById('w-photo').style.display!=='none')document.getElementById('w-wm-val').textContent=w;
+  if(e!==null&&document.getElementById('e-photo').style.display!=='none')document.getElementById('e-wm-val').textContent=e;
+}
+/* 预览本期账单（生成弹窗）：从录读数页带入当前输入 */
+function previewGen(){
+  const w=num('w-read')??1086.4, e=num('e-read')??4521.3;
+  const wf=Math.max(0,w-1075.6)*5.5, ef=Math.max(0,e-4398.8)*1.2, t=2600+wf+ef+30;
+  document.getElementById('g-w').textContent='¥'+wf.toFixed(1);
+  document.getElementById('g-e').textContent='¥'+ef.toFixed(1);
+  document.getElementById('g-t').textContent='¥'+t.toFixed(1);
+  showSheet('sh-gen');
+}
+renderBills();
+</script>
+</body>
+</html>
