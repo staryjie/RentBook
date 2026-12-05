@@ -1,4 +1,4 @@
-/// 首页 Dashboard —— 当前合同卡 + 交租倒计时 + 快捷入口（M1 静态还原）
+/// 首页 Dashboard —— 当前合同卡 + 交租倒计时 + 快捷入口（M2 接真实账期/预估）
 ///
 /// 对应原型 s-home：hero 合同卡（租期/月租/交租日）、due-strip 倒计时条、
 /// 本月水电速览（读数未录时显示均值预估）、待办卡。
@@ -10,6 +10,8 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/money.dart';
 import '../../core/theme.dart';
+import '../../data/billing_repository.dart';
+import '../../domain/billing_engine.dart';
 import '../../domain/contract.dart';
 import '../../providers/providers.dart';
 
@@ -34,8 +36,7 @@ class HomePage extends ConsumerWidget {
           return ListView(
             padding: const EdgeInsets.only(bottom: 24),
             children: [
-              _HeroCard(contract: active.first),
-              for (final c in active.skip(1)) _HeroCard(contract: c),
+              for (final c in active) _HeroCard(contract: c),
             ],
           );
         },
@@ -70,18 +71,22 @@ class _EmptyHome extends StatelessWidget {
 }
 
 /// hero 合同卡：渐变蓝底 + 交租倒计时条（原型 due-strip 三栏结构）
-class _HeroCard extends StatelessWidget {
+///
+/// M2：右栏接真实账期数据——已生成账单显示应付金额，未计费显示「约 ¥x · 预估」。
+class _HeroCard extends ConsumerWidget {
   const _HeroCard({required this.contract});
 
   final Contract contract;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final repo = ref.watch(billingRepositoryProvider);
     final now = DateTime.now();
     final next = contract.nextPaymentDate(now);
     final nextPay = next.$1;
     final days = next.$2;
     final leftDays = contract.daysUntilEnd(now);
+
     return Container(
       margin: const EdgeInsets.fromLTRB(16, 8, 16, 12),
       padding: const EdgeInsets.all(18),
@@ -129,75 +134,103 @@ class _HeroCard extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 14),
-          // 交租倒计时条：图标 + 两行文案 + 右侧状态（原型定稿三栏结构）
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: Colors.white.withOpacity(0.16),
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child: Row(
-              children: [
-                Container(
-                  width: 44,
-                  height: 44,
-                  decoration: BoxDecoration(
-                    color: Colors.white.withOpacity(0.25),
-                    shape: BoxShape.circle,
-                  ),
-                  alignment: Alignment.center,
-                  child: const Text('⏰', style: TextStyle(fontSize: 20)),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '距离下次交租 · ${nextPay.month}月账单',
-                        style: TextStyle(
-                          fontSize: 13,
-                          color: Colors.white.withOpacity(0.85),
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        days == 0 ? '今天到期' : '还有 $days 天',
-                        style: const TextStyle(
-                          fontSize: 19,
-                          fontWeight: FontWeight.w800,
-                          color: Colors.white,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Text(
-                      '读数未录',
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: Colors.white.withOpacity(0.75),
-                      ),
+          // 交租倒计时条：图标 + 两行文案 + 右侧账单状态（原型定稿三栏结构）
+          FutureBuilder<BillView?>(
+            future: _dueBillOfCurrentPeriod(repo),
+            builder: (context, snap) {
+              final billView = snap.data;
+              final billed = billView != null; // 账期已生成账单 = 已计费
+              final estimateFuture =
+                  billed ? Future<EstimateResult?>.value() : repo.estimateCurrent(contract.id!);
+              return FutureBuilder<EstimateResult?>(
+                future: estimateFuture,
+                builder: (context, est) {
+                  final estimate = est.data;
+                  final right = billed
+                      ? formatCents(billView.bill.totalCents)
+                      : (estimate == null
+                          ? '—'
+                          : '约 ${formatCents(estimate.totalCents)}');
+                  return Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withOpacity(0.16),
+                      borderRadius: BorderRadius.circular(14),
                     ),
-                    const SizedBox(height: 2),
-                    const Text(
-                      '待计费',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: Colors.white,
-                      ),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 44,
+                          height: 44,
+                          decoration: BoxDecoration(
+                            color: Colors.white.withOpacity(0.25),
+                            shape: BoxShape.circle,
+                          ),
+                          alignment: Alignment.center,
+                          child: const Text('⏰', style: TextStyle(fontSize: 20)),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '距离下次交租 · ${nextPay.month}月账单',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  color: Colors.white.withOpacity(0.85),
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                days == 0 ? '今天到期' : '还有 $days 天',
+                                style: const TextStyle(
+                                  fontSize: 19,
+                                  fontWeight: FontWeight.w800,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            Text(
+                              billed ? '本期账单' : '预估 · 未计费',
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: Colors.white.withOpacity(0.75),
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              right,
+                              style: const TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w700,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                     ),
-                  ],
-                ),
-              ],
-            ),
+                  );
+                },
+              );
+            },
           ),
         ],
       ),
     );
+  }
+
+  /// 当前账期的已生成账单（未生成 → null → UI 走预估）
+  Future<BillView?> _dueBillOfCurrentPeriod(BillingRepository repo) async {
+    final period = await repo.currentPeriod(contract.id!);
+    if (period == null) return null;
+    final bill = await repo.getBillViewByPeriod(period.id);
+    return bill;
   }
 }

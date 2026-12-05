@@ -188,6 +188,9 @@ class AppSettings extends Table {
 class AppDatabase extends _$AppDatabase {
   AppDatabase() : super(_open());
 
+  /// 测试用：内存数据库（注入 QueryExecutor）
+  AppDatabase.forTesting(super.e);
+
   @override
   int get schemaVersion => 1;
 
