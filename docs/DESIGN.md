@@ -190,4 +190,18 @@ app_settings KV 设置（通知开关/时间/提前天数组合等）
 
 1. ~~App 名称~~ 已定：**RentBook**（2026-12-05 用户确认）
 2. **通知默认时间** 09:00 是否合适
-3. **图标与主色**（建议：蓝色系「可靠/账本」或绿色系「清爽/省钱」，M1 时出 2 套可选）
+3. ~~图标与主色~~ 已定：**方案 A · 清爽账本蓝**（2026-12-06 用户确认）
+
+## 8. 品牌规范（2026-12-06 定案）
+
+- **App 图标**：方案 A「清爽账本蓝」——蓝色渐变底 + 白色房屋 + 金色 ¥ 金币 + 白色账本卡。源文件 `docs/branding/icon_square.html`（256px 设计稿，`--force-device-scale-factor=4` 无头 Chrome 导出）；成品 `docs/branding/icon-1024.png`（1024×1024，全出血方形、透明底外无内容）；双方案对比 `docs/branding/icon_proposals.html` + `proposals-preview.png`。
+- **主题色板**（与图标渐变同源）：
+  | 令牌 | 值 | 用途 |
+  |---|---|---|
+  | primary | `#2F6FE8` | 主按钮/选中态/链接/Tab 高亮（原型 `--blue`） |
+  | primaryLight | `#3E8BFF` | 渐变起点/浅色强调 |
+  | primaryDark | `#2456C4` | 渐变终点/按压态 |
+  | accent（金币） | `#FFC53D` | 金额强调/图标点缀，不作为可交互色 |
+  | surface | `#F2F6FF` | 蓝调浅背景（预览条/浅色卡片备选） |
+  | 语义色沿用 iOS 默认：water `#00C7BE` · elec/orange `#FF9500` · fixed/purple `#AF52DE` · green `#34C759` · red `#FF3B30`
+- **Flutter 落地**：`ColorScheme.fromSeed(seedColor: Color(0xFF2F6FE8))` + 深色模式同 seed；图标在 M1 工程骨架时按 apple_icons 生成全套尺寸（20/29/…/1024，含暗黑模式与 tint 变体可后补）。

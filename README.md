@@ -6,6 +6,8 @@
 
 ![Platform](https://img.shields.io/badge/platform-iOS%20%7C%20Android-blue) ![Framework](https://img.shields.io/badge/framework-Flutter-02569B) ![Status](https://img.shields.io/badge/status-%E8%AE%BE%E8%AE%A1%E9%98%B6%E6%AE%B5-orange)
 
+<p align="center"><img src="docs/branding/icon-1024.png" width="128" alt="RentBook App 图标"></p>
+
 ## ✨ 核心功能
 
 - 📋 **合同管理** —— 租期、押金、交租日（1~28 号或月末）、价格史（调价不回溯历史账单）、可选固定费用项（清洁费/物业费/网费/自定义）、合同附件存档、历史合同冻结只读
