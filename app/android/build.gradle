@@ -13,6 +13,24 @@ subprojects {
     project.evaluationDependsOn(":app")
 }
 
+// file_picker 10.x 的 build.gradle 直接引用 flutter.compileSdkVersion，
+// 但 Flutter 3.24 的插件加载器在部分工程结构下不注入该扩展；
+// 这里为所有子工程兜底注入默认值（compileSdk/targetSdk 35、minSdk 21）。
+// flutter_local_notifications 19.x 要求 SDK 35，故取 35。
+// Flutter 升级到自带修复的版本后可整体移除本段。
+subprojects {
+    pluginManager.withPlugin("com.android.library") {
+        def androidExt = project.android
+        if (!androidExt.hasProperty("flutter")) {
+            androidExt.ext.flutter = [
+                compileSdkVersion: 35,
+                minSdkVersion    : 21,
+                targetSdkVersion : 35,
+            ]
+        }
+    }
+}
+
 tasks.register("clean", Delete) {
     delete rootProject.buildDir
 }
