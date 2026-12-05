@@ -1,0 +1,28 @@
+pluginManagement {
+    def flutterSdkPath = {
+        def properties = new Properties()
+        file("local.properties").withInputStream { properties.load(it) }
+        def flutterSdkPath = properties.getProperty("flutter.sdk")
+        assert flutterSdkPath != null, "flutter.sdk not set in local.properties"
+        return flutterSdkPath
+    }()
+
+    includeBuild("$flutterSdkPath/packages/flutter_tools/gradle")
+
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+
+plugins {
+    id "dev.flutter.flutter-plugin-loader" version "1.0.0"
+    // AGP 8.6.0+：androidx.core 1.16（flutter_local_notifications 19.x 依赖链）要求 ≥8.6
+    id "com.android.application" version "8.6.0" apply false
+    // Kotlin 2.1+：share_plus 12.x 依赖 kotlin-stdlib 2.2.0（metadata 2.2.0），
+    // 1.8/1.9 编译器读不了 2.2 metadata，必须 2.1 以上（可向后读一个 minor）
+    id "org.jetbrains.kotlin.android" version "2.1.20" apply false
+}
+
+include ":app"
