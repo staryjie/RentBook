@@ -32,6 +32,9 @@ abstract final class RentBookColors {
 
   /// 固定费用项语义色
   static const Color fixed = Color(0xFFAF52DE);
+
+  /// 语义绿（已交/成功）
+  static const Color green = Color(0xFF34C759);
 }
 
 /// 构建亮色主题；与原型 CSS 变量保持同源。
