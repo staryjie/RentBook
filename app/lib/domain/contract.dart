@@ -1,0 +1,105 @@
+/// 领域实体 —— 合同（纯 Dart，不依赖 Flutter/SQLite）
+///
+/// 一份租房合同是本 App 的根聚合：价格、固定项、室友、账期都挂在合同下。
+/// 金额以「分」为单位的整数存储，避免浮点误差；UI 层负责格式化。
+class Contract {
+  const Contract({
+    required this.id,
+    required this.title,
+    required this.address,
+    required this.monthlyRentCents,
+    required this.startDate,
+    required this.endDate,
+    required this.paymentDay,
+    required this.depositCents,
+    required this.status,
+    this.note,
+  });
+
+  /// 数据库主键（自增；草稿态为空由调用方决定）
+  final int? id;
+
+  /// 合同名称，如「XX公寓 8 楼 801」
+  final String title;
+
+  /// 合同地址
+  final String address;
+
+  /// 月租金（分）
+  final int monthlyRentCents;
+
+  /// 租期开始日
+  final DateTime startDate;
+
+  /// 租期结束日
+  final DateTime endDate;
+
+  /// 交租日（1~28；月末特殊值 31 表示当月最后一天）
+  final int paymentDay;
+
+  /// 押金（分）
+  final int depositCents;
+
+  /// 合同状态
+  final ContractStatus status;
+
+  /// 备注
+  final String? note;
+
+  Contract copyWith({
+    int? id,
+    String? title,
+    String? address,
+    int? monthlyRentCents,
+    DateTime? startDate,
+    DateTime? endDate,
+    int? paymentDay,
+    int? depositCents,
+    ContractStatus? status,
+    String? note,
+  }) =>
+      Contract(
+        id: id ?? this.id,
+        title: title ?? this.title,
+        address: address ?? this.address,
+        monthlyRentCents: monthlyRentCents ?? this.monthlyRentCents,
+        startDate: startDate ?? this.startDate,
+        endDate: endDate ?? this.endDate,
+        paymentDay: paymentDay ?? this.paymentDay,
+        depositCents: depositCents ?? this.depositCents,
+        status: status ?? this.status,
+        note: note ?? this.note,
+      );
+
+  /// 剩余租期天数（到期日 - 今天，负数表示已过期）
+  int daysUntilEnd(DateTime now) => endDate.difference(now).inDays;
+
+  /// 距下一个交租日的天数与日期（用于首页倒计时条）
+  (DateTime, int) nextPaymentDate(DateTime now) {
+    var candidate = DateTime(now.year, now.month, paymentDay);
+    if (candidate.isBefore(DateTime(now.year, now.month, now.day))) {
+      candidate = DateTime(now.year, now.month + 1, paymentDay);
+    }
+    return (
+      candidate,
+      candidate.difference(DateTime(now.year, now.month, now.day)).inDays,
+    );
+  }
+}
+
+/// 合同状态机：进行中 → 即将到期/已结束（历史合同冻结只读）
+enum ContractStatus {
+  /// 进行中（同一时间仅一份，FEATURES.md 业务规则 4）
+  active,
+
+  /// 已结束（冻结只读，可归档查看）
+  ended,
+}
+
+/// 状态的中文展示名
+extension ContractStatusLabel on ContractStatus {
+  String get label => switch (this) {
+        ContractStatus.active => '进行中',
+        ContractStatus.ended => '已结束',
+      };
+}
