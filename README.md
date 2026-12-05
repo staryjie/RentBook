@@ -17,6 +17,22 @@
 - 📤 **导出与备份** —— CSV 导出（UTF-8 BOM，Excel 直开）、月账单文本分享（含分摊明细）、JSON 全量备份/恢复、iCloud 备份
 - 🌙 **体验细节** —— 深色模式、未计费预估金额（房租 + 已启用固定项 + 近 3 期水电均值）、历史账单导入（CSV 列映射/手动补录）
 
+## 📱 原型预览
+
+可点击 HTML 原型（自包含单文件，双击 [prototype/rent_app_prototype.html](prototype/rent_app_prototype.html) 即可在浏览器体验）：iOS 风格 390×844 手机壳、4 个主 Tab、8 个次级页面、18 个底部弹窗，支持 `#s-bills`、`#sheet-pay` 等 hash 深链直达。
+
+| 首页 · 交租倒计时与预估 | 账单列表 · 状态筛选 |
+|---|---|
+| ![首页](docs/screenshots/01-home.png) | ![账单列表](docs/screenshots/02-bills.png) |
+| **账单详情 · 费用明细与调整留痕** | **录入读数 · 实时计费与拍照水印** |
+| ![账单详情](docs/screenshots/03-bill-detail.png) | ![录入读数](docs/screenshots/04-meter.png) |
+| **统计分析 · 构成与趋势** | **我的 · 提醒/合同/备份** |
+| ![统计](docs/screenshots/05-stats.png) | ![我的](docs/screenshots/06-me.png) |
+| **合租分摊 · 室友规则** | **标记已交 · 支付凭证截图** |
+| ![合租分摊](docs/screenshots/07-roommates.png) | ![标记已交](docs/screenshots/08-sheet-pay.png) |
+| **手动调整 · 减免/补收留痕** | **历史账单导入 · CSV/手动** |
+| ![手动调整](docs/screenshots/09-sheet-adjust.png) | ![导入历史账单](docs/screenshots/10-sheet-import.png) |
+
 ## 📂 文档
 
 | 文档 | 说明 |
