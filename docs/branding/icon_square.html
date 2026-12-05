@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>RentBook 图标 · 方案A 正方形（iOS AppIcon 1024 用）</title>
+<style>
+  html,body{margin:0;padding:0;background:transparent}
+  /* 256px × scale4 = 1024×1024，与 iOS AppIcon marketing 尺寸一致；全出血方形无圆角 */
+  .icon{width:256px;height:256px;position:relative;overflow:hidden;background:linear-gradient(160deg,#3E8BFF 0%,#2F6FE8 60%,#2456C4 100%)}
+  .ledger{position:absolute;left:33px;top:26px;width:53px;height:69px;background:#fff;border-radius:8px}
+  .ledger i{display:block;height:6px;background:#D6E6FF;border-radius:3px;margin:8px 9px 0}
+  .ledger i:nth-child(2){width:26px;margin-left:9px;margin-right:auto}
+  .ledger i:nth-child(3){width:33px;margin-left:9px;margin-right:auto}
+  .coin{position:absolute;right:33px;top:29px;width:56px;height:56px;border-radius:50%;background:#FFC53D;border:5px solid #FFF3D6;display:flex;align-items:center;justify-content:center;font-size:30px;font-weight:800;color:#8a5b00;font-family:-apple-system,"PingFang SC",sans-serif}
+  .house{position:absolute;left:50%;bottom:48px;transform:translateX(-50%);width:148px;height:113px}
+  .roof{position:absolute;top:0;left:50%;transform:translateX(-50%);width:0;height:0;border-left:83px solid transparent;border-right:83px solid transparent;border-bottom:59px solid #fff}
+  .body{position:absolute;top:53px;left:50%;transform:translateX(-50%);width:121px;height:60px;background:#fff;border-radius:8px 8px 11px 11px}
+  .door{position:absolute;bottom:0;left:50%;transform:translateX(-50%);width:33px;height:35px;background:#2F6FE8;border-radius:17px 17px 0 0}
+</style>
+</head>
+<body>
+<div class="icon">
+  <div class="ledger"><i></i><i></i><i></i></div>
+  <div class="coin">¥</div>
+  <div class="house"><div class="roof"></div><div class="body"><div class="door"></div></div></div>
+</div>
+</body>
+</html>

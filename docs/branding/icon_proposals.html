@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>RentBook 图标方案</title>
+<style>
+  body{margin:0;padding:40px;background:#f2f2f7;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;display:flex;gap:60px;justify-content:center}
+  .scheme{text-align:center}
+  .scheme h2{font-size:18px;color:#333;margin:0 0 6px}
+  .scheme .tag{font-size:13px;color:#888;margin-bottom:20px}
+  /* iOS 图标标准形状：圆角率约 22.37% */
+  .icon{width:340px;height:340px;border-radius:76px;position:relative;overflow:hidden;margin:0 auto}
+  /* ===== 方案 A：清爽账本蓝（首页 hero 渐变同源）===== */
+  .a{background:linear-gradient(160deg,#3E8BFF 0%,#2F6FE8 60%,#2456C4 100%);box-shadow:0 18px 44px rgba(47,111,232,.35)}
+  .a .house{position:absolute;left:50%;bottom:64px;transform:translateX(-50%);width:196px;height:150px}
+  .a .roof{position:absolute;top:0;left:50%;transform:translateX(-50%);width:0;height:0;border-left:110px solid transparent;border-right:110px solid transparent;border-bottom:78px solid #fff}
+  .a .body{position:absolute;top:70px;left:50%;transform:translateX(-50%);width:160px;height:80px;background:#fff;border-radius:10px 10px 14px 14px}
+  .a .door{position:absolute;bottom:0;left:50%;transform:translateX(-50%);width:44px;height:46px;background:#2F6FE8;border-radius:22px 22px 0 0}
+  .a .coin{position:absolute;right:44px;top:38px;width:74px;height:74px;border-radius:50%;background:#FFC53D;border:6px solid #FFF3D6;display:flex;align-items:center;justify-content:center;font-size:40px;font-weight:800;color:#8a5b00}
+  .a .ledger{position:absolute;left:44px;top:34px;width:70px;height:92px;background:#fff;border-radius:10px;padding:0}
+  .a .ledger i{display:block;height:8px;background:#D6E6FF;border-radius:4px;margin:10px 12px 0}
+  .a .ledger i:nth-child(2){width:34px;margin-right:auto;margin-left:12px}
+  .a .ledger i:nth-child(3){width:44px;margin-right:auto;margin-left:12px}
+  /* ===== 方案 B：暖橘居家 ===== */
+  .b{background:linear-gradient(165deg,#FFA94D 0%,#F97316 55%,#E2620A 100%);box-shadow:0 18px 44px rgba(249,115,22,.35)}
+  .b .house{position:absolute;left:50%;bottom:58px;transform:translateX(-50%);width:200px;height:156px}
+  .b .roof{position:absolute;top:0;left:50%;transform:translateX(-50%);width:0;height:0;border-left:114px solid transparent;border-right:114px solid transparent;border-bottom:80px solid #fff}
+  .b .body{position:absolute;top:72px;left:50%;transform:translateX(-50%);width:164px;height:84px;background:#fff;border-radius:12px 12px 14px 14px}
+  .b .door{position:absolute;bottom:0;left:26px;width:40px;height:48px;background:#F97316;border-radius:20px 20px 0 0}
+  .b .win{position:absolute;bottom:26px;right:24px;width:52px;height:40px;background:#FFE3C2;border-radius:8px;display:flex;align-items:center;justify-content:center;color:#E2620A;font-weight:800;font-size:20px}
+  .b .coin{position:absolute;right:40px;top:34px;width:78px;height:78px;border-radius:50%;background:#FFE066;border:7px solid #FFF7DB;display:flex;align-items:center;justify-content:center;font-size:40px;font-weight:800;color:#8a6d00}
+  .palette{display:flex;gap:10px;justify-content:center;margin-top:18px}
+  .palette div{width:44px;height:44px;border-radius:10px;position:relative}
+  .palette span{position:absolute;top:48px;left:50%;transform:translateX(-50%);font-size:10px;color:#888;white-space:nowrap}
+</style>
+</head>
+<body>
+  <div class="scheme" id="icon-a">
+    <h2>方案 A · 清爽账本蓝</h2>
+    <div class="tag">与原型首页 hero 渐变同源 · 理性/记账感</div>
+    <div class="icon a">
+      <div class="ledger"><i></i><i></i><i></i></div>
+      <div class="coin">¥</div>
+      <div class="house"><div class="roof"></div><div class="body"><div class="door"></div></div></div>
+    </div>
+    <div class="palette">
+      <div style="background:#3E8BFF"><span>3E8BFF</span></div>
+      <div style="background:#2F6FE8"><span>2F6FE8</span></div>
+      <div style="background:#FFC53D"><span>FFC53D</span></div>
+      <div style="background:#F2F6FF"><span>F2F6FF</span></div>
+    </div>
+  </div>
+  <div class="scheme" id="icon-b">
+    <h2>方案 B · 暖橘居家</h2>
+    <div class="tag">温暖/生活感 · 突出「家」与钱袋</div>
+    <div class="icon b">
+      <div class="coin">¥</div>
+      <div class="house"><div class="roof"></div><div class="body"><div class="door"></div><div class="win">¥</div></div></div>
+    </div>
+    <div class="palette">
+      <div style="background:#FFA94D"><span>FFA94D</span></div>
+      <div style="background:#F97316"><span>F97316</span></div>
+      <div style="background:#FFE066"><span>FFE066</span></div>
+      <div style="background:#FFF4EC"><span>FFF4EC</span></div>
+    </div>
+  </div>
+</body>
+</html>

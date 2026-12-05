@@ -8,8 +8,8 @@
 /* ============ 基础 ============ */
 :root{
   --bg:#f2f2f7; --card:#ffffff; --ink:#1c1c1e; --ink2:#8e8e93;
-  --blue:#007aff; --green:#34c759; --red:#ff3b30; --orange:#ff9500;
-  --sep:rgba(60,60,67,.12); --rent:#007aff; --water:#00c7be; --elec:#ff9500; --fixed:#af52de;
+  --blue:#2f6fe8; --green:#34c759; --red:#ff3b30; --orange:#ff9500;
+  --sep:rgba(60,60,67,.12); --rent:#2f6fe8; --water:#00c7be; --elec:#ff9500; --fixed:#af52de;
 }
 @media (prefers-color-scheme: dark){
   :root{ --bg:#000; --card:#1c1c1e; --ink:#f2f2f7; --ink2:#8e8e93; --sep:rgba(84,84,88,.4); }
@@ -20,7 +20,7 @@ body{background:#e5e5ea;display:flex;justify-content:center;align-items:flex-sta
 .statusbar{height:44px;display:flex;justify-content:space-between;align-items:center;padding:0 28px;font-size:14px;font-weight:600;flex-shrink:0}
 .statusbar .icons{letter-spacing:2px}
 .proto-banner{max-width:430px;margin:0 auto 14px;text-align:center;font-size:12px;color:#666}
-.proto-banner b{color:#007aff}
+.proto-banner b{color:#2f6fe8}
 /* ============ 屏幕与导航 ============ */
 #stage{flex:1;position:relative;overflow:hidden}
 .screen{position:absolute;inset:0;display:none;flex-direction:column;overflow:hidden}
@@ -47,14 +47,14 @@ body{background:#e5e5ea;display:flex;justify-content:center;align-items:flex-sta
 .b-paid{background:rgba(52,199,89,.15);color:var(--green)}
 .b-overdue{background:rgba(255,59,48,.15);color:var(--red)}
 .b-upcoming{background:rgba(142,142,147,.15);color:var(--ink2)}
-.b-partial{background:rgba(0,122,255,.12);color:var(--blue)}
+.b-partial{background:rgba(47,111,232,.12);color:var(--blue)}
 .row{display:flex;align-items:center;justify-content:space-between;padding:11px 0;border-bottom:1px solid var(--sep);font-size:15px}
 .row:last-child{border-bottom:none}
 .row .lab{color:var(--ink)}
 .row .val{color:var(--ink2);font-weight:500}
 .row .val.strong{color:var(--ink);font-weight:700}
 .btn{display:block;width:100%;padding:14px;border-radius:14px;border:none;font-size:16px;font-weight:600;text-align:center;cursor:pointer;background:var(--blue);color:#fff;margin-top:12px}
-.btn.ghost{background:rgba(0,122,255,.1);color:var(--blue)}
+.btn.ghost{background:rgba(47,111,232,.1);color:var(--blue)}
 .btn.green{background:var(--green)}
 .btn.danger{background:rgba(255,59,48,.1);color:var(--red)}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
@@ -66,7 +66,7 @@ body{background:#e5e5ea;display:flex;justify-content:center;align-items:flex-sta
 .dot{width:10px;height:10px;border-radius:50%}
 input.field{width:100%;padding:12px 14px;border-radius:12px;border:1px solid var(--sep);background:var(--bg);font-size:17px;color:var(--ink);outline:none}
 textarea.field{width:100%;padding:12px 14px;border-radius:12px;border:1px solid var(--sep);background:var(--bg);font-size:15px;color:var(--ink);outline:none;resize:none;min-height:70px;font-family:inherit}
-.preview{margin-top:10px;padding:12px;border-radius:12px;background:rgba(0,122,255,.06);font-size:14px;color:var(--ink2);line-height:1.7}
+.preview{margin-top:10px;padding:12px;border-radius:12px;background:rgba(47,111,232,.06);font-size:14px;color:var(--ink2);line-height:1.7}
 .preview b{color:var(--ink);font-size:16px}
 .toast{position:absolute;left:50%;bottom:110px;transform:translateX(-50%);background:rgba(28,28,30,.9);color:#fff;padding:10px 18px;border-radius:12px;font-size:14px;opacity:0;pointer-events:none;transition:opacity .3s;z-index:99;white-space:nowrap}
 .toast.show{opacity:1}
@@ -98,14 +98,14 @@ textarea.field{width:100%;padding:12px 14px;border-radius:12px;border:1px solid 
 .sheet .kv{display:flex;justify-content:space-between;font-size:13px;color:var(--ink2);padding:8px 0;border-bottom:1px solid var(--sep)}
 .sheet .kv b{color:var(--ink)}
 .sheet .pay-list .opt{display:flex;justify-content:space-between;align-items:center;padding:13px 14px;border-radius:12px;margin-bottom:8px;background:var(--bg);cursor:pointer;font-size:15px}
-.sheet .pay-list .opt.on{background:rgba(0,122,255,.12);color:var(--blue);font-weight:600}
+.sheet .pay-list .opt.on{background:rgba(47,111,232,.12);color:var(--blue);font-weight:600}
 .sheet .stepper{display:flex;align-items:center;justify-content:space-between;background:var(--bg);border-radius:12px;padding:10px 14px;margin-bottom:14px}
 .sheet .stepper .sv{font-size:17px;font-weight:700}
-.sheet .stepper .sbtn{width:34px;height:34px;border-radius:50%;background:rgba(0,122,255,.12);color:var(--blue);display:flex;align-items:center;justify-content:center;font-size:19px;font-weight:700;cursor:pointer}
+.sheet .stepper .sbtn{width:34px;height:34px;border-radius:50%;background:rgba(47,111,232,.12);color:var(--blue);display:flex;align-items:center;justify-content:center;font-size:19px;font-weight:700;cursor:pointer}
 .sheet .btn{margin-top:14px}
 .chips{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:6px}
 .chip{padding:7px 13px;border-radius:99px;background:var(--bg);font-size:13px;cursor:pointer;border:1px solid transparent}
-.chip.on{background:rgba(0,122,255,.12);color:var(--blue);font-weight:600;border-color:rgba(0,122,255,.3)}
+.chip.on{background:rgba(47,111,232,.12);color:var(--blue);font-weight:600;border-color:rgba(47,111,232,.3)}
 /* ============ 拍照水印（模拟效果） ============ */
 .photo-box{display:flex;gap:10px;align-items:stretch;flex-wrap:wrap}
 .photo-thumb{width:104px;height:104px;border-radius:12px;position:relative;overflow:hidden;cursor:pointer;background:linear-gradient(160deg,#5a6472,#2f3540);display:flex;flex-direction:column;justify-content:flex-end;flex-shrink:0}
@@ -122,7 +122,7 @@ textarea.field{width:100%;padding:12px 14px;border-radius:12px;border:1px solid 
 .f-item .unit{font-size:12px;color:var(--ink2)}
 .f-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 /* ============ v1 遗漏补齐：图表/hero/提示 ============ */
-.hero{background:linear-gradient(135deg,#007aff,#5856d6);border-radius:18px;color:#fff;padding:18px;margin-bottom:12px}
+.hero{background:linear-gradient(135deg,#3e8bff,#2f6fe8);border-radius:18px;color:#fff;padding:18px;margin-bottom:12px}
 .hero .h1{font-size:13px;opacity:.85}
 .hero .h2{font-size:30px;font-weight:800;margin:6px 0 2px}
 .hero .h3{font-size:12px;opacity:.85}
