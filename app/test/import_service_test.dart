@@ -1,0 +1,312 @@
+/// M7 数据层测试 —— ImportService：CSV 解析 / 表头映射 / 事务写入全链路（内存库）
+library;
+
+import 'package:drift/drift.dart' hide isNull, isNotNull;
+import 'package:drift/native.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:rentbook/data/app_database.dart';
+import 'package:rentbook/data/billing_repository.dart';
+import 'package:rentbook/data/import_service.dart';
+import 'package:rentbook/domain/import_models.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  late AppDatabase db;
+  late ImportService svc;
+
+  setUp(() {
+    db = AppDatabase.forTesting(NativeDatabase.memory());
+    svc = ImportService(db);
+  });
+
+  tearDown(() async => db.close());
+
+  /// 建标准合同：2026-11-14 起、交租日 15、月租 2600、水 5.5 电 1.2
+  Future<int> seedContract({DateTime? start}) async {
+    final s = start ?? DateTime(2026, 11, 14);
+    final id = await db.createContract(ContractsCompanion.insert(
+      title: '测试合同',
+      monthlyRentCents: 260000,
+      startDate: s,
+      endDate: DateTime(s.year + 1, s.month, s.day),
+      paymentDay: const Value(15),
+      status: ContractDbStatus.active,
+    ));
+    await db.into(db.priceHistory).insert(PriceHistoryCompanion.insert(
+          contractId: id,
+          monthlyRentCents: 260000,
+          waterUnitPrice: 5.5,
+          elecUnitPrice: 1.2,
+          effectiveFrom: s,
+        ));
+    return id;
+  }
+
+  group('parseCsv', () {
+    test('基本解析：表头 + 数据行 + BOM 兼容', () {
+      const csv =
+          '\uFEFF月份,房租,水费,电费,状态\n2026-07,2600,54.4,140.1,已交\n2026-08,2600,,,已交\n';
+      final r = svc.parseCsv(csv);
+      expect(r.headers, ['月份', '房租', '水费', '电费', '状态']);
+      expect(r.rows.length, 2);
+      expect(r.rows[0], ['2026-07', '2600', '54.4', '140.1', '已交']);
+      expect(r.encoding, 'UTF-8');
+    });
+
+    test('引号包裹（含逗号/换行）与 "" 转义', () {
+      const csv = '月份,房租,备注\n"2026-07","2,600","含,逗号""引号"""\n';
+      final r = svc.parseCsv(csv);
+      expect(r.rows.single[1], '2,600');
+      expect(r.rows.single[2], '含,逗号"引号"');
+    });
+
+    test('CRLF 行结束与末行无换行', () {
+      const csv = '月份,房租\r\n2026-07,2600\r\n2026-08,2600';
+      final r = svc.parseCsv(csv);
+      expect(r.rows.length, 2);
+    });
+
+    test('短行补空、空行跳过', () {
+      const csv = '月份,房租,水费\n2026-07,2600\n\n2026-08,2600,54.4\n';
+      final r = svc.parseCsv(csv);
+      expect(r.rows.length, 2);
+      expect(r.rows[0], ['2026-07', '2600', '']);
+    });
+  });
+
+  group('mapHeaders 表头自动映射', () {
+    test('标准中文表头全识别', () {
+      final m = ImportService.mapHeaders(
+          ['账单月份', '基本房租', '水量', '水费', '电量', '电费', '固定费用', '状态', '备注']);
+      expect(m['month'], 0);
+      expect(m['rent'], 1);
+      expect(m['waterUsage'], 2);
+      expect(m['waterFee'], 3);
+      expect(m['elecUsage'], 4);
+      expect(m['elecFee'], 5);
+      expect(m['fixed'], 6);
+      expect(m['status'], 7);
+      expect(m['note'], 8);
+    });
+
+    test('变体表头（月/租金/用水量/用电量/说明）', () {
+      final m = ImportService.mapHeaders(['月', '租金', '用水量', '用电量', '说明']);
+      expect(m['month'], 0);
+      expect(m['rent'], 1);
+      expect(m['waterUsage'], 2);
+      expect(m['elecUsage'], 3);
+      expect(m['note'], 4);
+    });
+
+    test('缺列不映射（month 缺失时由调用方判错）', () {
+      final m = ImportService.mapHeaders(['房租', '水费']);
+      expect(m.containsKey('month'), isFalse);
+    });
+  });
+
+  group('rowFromCsvRow 行解析', () {
+    test('金额列优先；状态/备注透传', () {
+      final cols = ImportService.mapHeaders(['月份', '房租', '水用量', '水费', '状态', '备注']);
+      final row = svc.rowFromCsvRow(
+        cols: cols,
+        cells: ['2026-07', '2600', '9.9', '54.4', '待交', '少收50'],
+        sourceLine: 2,
+        waterPrice: 5.5,
+        elecPrice: 1.2,
+      );
+      expect(row, isNotNull);
+      expect(row!.month, DateTime(2026, 7));
+      expect(row.rentCents, 260000);
+      expect(row.waterUsage, 9.9);
+      expect(row.waterCents, 5440); // 金额列优先
+      expect(row.status, ImportStatus.pending);
+      expect(row.note, '少收50');
+    });
+
+    test('只有用量按单价折算（水 9.9×5.5=54.45 → 5445 分）', () {
+      final cols = ImportService.mapHeaders(['月份', '房租', '水用量']);
+      final row = svc.rowFromCsvRow(
+        cols: cols,
+        cells: ['2026-07', '2600', '9.9'],
+        sourceLine: 2,
+        waterPrice: 5.5,
+        elecPrice: 1.2,
+      );
+      expect(row!.waterCents, 5445);
+      expect(row.elecCents, isNull);
+    });
+
+    test('月份非法 → null（由 preview 收集）', () {
+      final cols = ImportService.mapHeaders(['月份', '房租']);
+      expect(
+        svc.rowFromCsvRow(
+          cols: cols,
+          cells: ['abc', '2600'],
+          sourceLine: 2,
+          waterPrice: 5.5,
+          elecPrice: 1.2,
+        ),
+        isNull,
+      );
+    });
+  });
+
+  group('writeImport 事务写入', () {
+    test('历史月份（账期序列之外）→ 新建历史账期 + 账单', () async {
+      final id = await seedContract(); // 2026-11-14 起
+      final written = await svc.writeImport(id, [
+        ImportRow(
+          month: DateTime(2026, 7),
+          rentCents: 260000,
+          waterCents: 5440,
+          elecCents: 14010,
+          fixedCents: 3000,
+          status: ImportStatus.paid,
+          note: '旧账',
+        ),
+      ]);
+      expect(written, 1);
+
+      final periods = await (db.select(db.billingPeriods)
+            ..where((t) => t.contractId.equals(id)))
+          .get();
+      final hist = periods.firstWhere((p) => p.periodStart.month == 7);
+      expect(hist.periodStart, DateTime(2026, 7, 1));
+      expect(hist.generated, isTrue);
+
+      final bill = await (db.select(db.bills)
+            ..where((t) => t.periodId.equals(hist.id)))
+          .getSingle();
+      expect(bill.rentCents, 260000);
+      expect(bill.waterCents, 5440);
+      expect(bill.elecCents, 14010);
+      expect(bill.fixedCents, 3000);
+      expect(bill.totalCents, 260000 + 5440 + 14010 + 3000);
+      expect(bill.status, BillDbStatus.paid);
+      expect(bill.note, '旧账');
+    });
+
+    test('与既有账期匹配的月份 → 写入该期（期次复用不新建）', () async {
+      final id = await seedContract();
+      // 先用仓库逻辑推演出未来期次（真实 App 中 createContract 后由 ensurePeriods 生成）
+      final repo = BillingRepository(db);
+      await repo.ensurePeriods(id, lookAheadDays: 40);
+      final periodsBefore = await (db.select(db.billingPeriods)
+            ..where((t) => t.contractId.equals(id)))
+          .get();
+      expect(periodsBefore, isNotEmpty);
+      // 11-14 落在 P1（合同开始日 ~ 首个交租日）→ 复用期次
+      final written = await svc.writeImport(id, [
+        ImportRow(month: DateTime(2026, 11, 14), rentCents: 260000),
+      ]);
+      expect(written, 1);
+      final periodsAfter = await (db.select(db.billingPeriods)
+            ..where((t) => t.contractId.equals(id)))
+          .get();
+      expect(periodsAfter.length, periodsBefore.length, reason: '复用既有账期，不新建');
+
+      final bill =
+          await (db.select(db.bills)..where((t) => t.contractId.equals(id))).get();
+      expect(bill.length, 1);
+      expect(bill.single.periodId, periodsBefore.first.id);
+    });
+
+    test('同月已存在账单 → 跳过不重复写入', () async {
+      final id = await seedContract();
+      final row = ImportRow(month: DateTime(2026, 7), rentCents: 260000);
+      expect(await svc.writeImport(id, [row]), 1);
+      expect(await svc.writeImport(id, [row]), 0); // 第二次跳过
+      final bills =
+          await (db.select(db.bills)..where((t) => t.contractId.equals(id))).get();
+      expect(bills.length, 1);
+    });
+
+    test('existingMonthKeys 返回已有账单月份', () async {
+      final id = await seedContract();
+      await svc.writeImport(id, [
+        ImportRow(month: DateTime(2026, 7), rentCents: 260000),
+      ]);
+      final keys = await svc.existingMonthKeys(id);
+      expect(keys, contains('2026-07'));
+    });
+
+    test('手动补录 writeManual 等价单行 writeImport', () async {
+      final id = await seedContract();
+      final n = await svc.writeManual(
+        id,
+        ImportRow(
+          month: DateTime(2026, 6),
+          rentCents: 260000,
+          waterUsage: 9.9,
+          waterCents: 5445,
+        ),
+      );
+      expect(n, 1);
+      final bills =
+          await (db.select(db.bills)..where((t) => t.contractId.equals(id))).get();
+      expect(bills.single.waterCents, 5445);
+    });
+
+    test('待交状态写库（提醒引擎按状态过滤，导入天然不计入提醒）', () async {
+      final id = await seedContract();
+      await svc.writeImport(id, [
+        ImportRow(
+          month: DateTime(2026, 7),
+          rentCents: 260000,
+          status: ImportStatus.pending,
+        ),
+      ]);
+      final bills =
+          await (db.select(db.bills)..where((t) => t.contractId.equals(id))).get();
+      expect(bills.single.status, BillDbStatus.pending);
+    });
+  });
+
+  group('端到端：CSV → 预览 → 写入', () {
+    test('样例 CSV 全链路（2 行历史 + 1 行库内重复跳过）', () async {
+      final id = await seedContract();
+      // 库里先有一笔 2026-08 账单（模拟用户已记过 8 月）
+      await svc.writeImport(id, [
+        ImportRow(month: DateTime(2026, 8), rentCents: 260000, waterCents: 5500),
+      ]);
+
+      const csv = '月份,房租,水费,电费,固定费用,状态,备注\n'
+          '2026-07,2600,54.4,140.1,30,已交,房东少收50\n'
+          '2026-08,2600,55,141,30,已交,\n'
+          '2026-06,2600,48.2,120.5,,已交,\n';
+      final parsed = svc.parseCsv(csv);
+      final cols = ImportService.mapHeaders(parsed.headers);
+      final rows = <ImportRow?>[];
+      for (var i = 0; i < parsed.rows.length; i++) {
+        rows.add(svc.rowFromCsvRow(
+          cols: cols,
+          cells: parsed.rows[i],
+          sourceLine: i + 2,
+          waterPrice: 5.5,
+          elecPrice: 1.2,
+        ));
+      }
+      final keys = await svc.existingMonthKeys(id);
+      final preview = previewImport(rows: rows, existingMonthKeys: keys);
+
+      expect(preview.writable, 2, reason: '2026-08 重复跳过，07/06 可写');
+      expect(preview.duplicates, 1, reason: 'duplicates 是计数（2026-08 一行）');
+
+      final writableRows = preview.checks
+          .where((c) => c.ok)
+          .map((c) => c.row!)
+          .where((r) => !keys.contains(monthKey(r.month)))
+          .toList();
+      final written = await svc.writeImport(id, writableRows);
+      expect(written, 2);
+
+      final bills =
+          await (db.select(db.bills)..where((t) => t.contractId.equals(id))).get();
+      expect(bills.length, 3); // 08(原有) + 07 + 06
+      final july = bills.firstWhere((b) => b.note == '房东少收50');
+      expect(july.fixedCents, 3000);
+      expect(july.totalCents, 260000 + 5440 + 14010 + 3000);
+    });
+  });
+}

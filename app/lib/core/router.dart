@@ -18,6 +18,7 @@ import '../ui/stats/stats_page.dart';
 import '../ui/me/me_page.dart';
 import '../ui/contract/contract_edit_page.dart';
 import '../ui/contract/contract_detail_page.dart';
+import '../ui/import/import_page.dart';
 import '../ui/home_shell.dart';
 
 /// 全局路由配置（navigatorKey 由 MaterialApp.router 提供）
@@ -25,6 +26,8 @@ import '../ui/home_shell.dart';
 /// 录读数页挂在根级（不带 Tab 栏）：该页是全屏操作页（输入+拍照+保存），
 /// 内容超长时底部 Tab 栏会把保存按钮裁剪成不可点（真机回归发现的缺陷），
 /// 改为根级全屏路由后由 AppBar 返回键回到账单详情。
+/// 注意：ImportPage 子页用 Navigator.pushNamed('/import/csv')——go_router
+/// 的 pushNamed 走同名路由匹配，因此 /import* 必须挂在根级 routes 下。
 GoRouter buildRouter() => GoRouter(
       initialLocation: '/home',
       routes: [
@@ -67,6 +70,13 @@ GoRouter buildRouter() => GoRouter(
           builder: (_, state) => ContractDetailPage(
             id: int.parse(state.pathParameters['id']!),
           ),
+        ),
+        // M7 历史账单导入：分流首屏 / CSV 向导 / 手动补录（全屏不带 Tab 栏，同录读数模式）
+        GoRoute(path: '/import', builder: (_, __) => const ImportPage()),
+        GoRoute(path: '/import/csv', builder: (_, __) => const CsvImportPage()),
+        GoRoute(
+          path: '/import/manual',
+          builder: (_, __) => const ManualEntryPage(),
         ),
       ],
     );
