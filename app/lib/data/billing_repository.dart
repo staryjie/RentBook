@@ -165,10 +165,10 @@ class BillingRepository {
     final rentCents = prorateRentCents(monthlyRentCents: price.rentCents, days: days);
 
     // 3. 水电（账期内最近一条抄表）；单价「元」→「分」乘 100 保留精度
-    final water =
-        await _meterInPeriod(period.contractId, MeterKind.water, period);
-    final elec =
-        await _meterInPeriod(period.contractId, MeterKind.electricity, period);
+    final water = await _meterInPeriod(period.contractId, MeterKind.water,
+        period.periodStart, period.periodEnd);
+    final elec = await _meterInPeriod(period.contractId, MeterKind.electricity,
+        period.periodStart, period.periodEnd);
     final waterCents = water == null
         ? 0
         : ((water.reading - water.previousReading) * price.waterUnitPrice * 100)
@@ -225,14 +225,17 @@ class BillingRepository {
     return existingBill.id;
   }
 
-  /// 账期内最近一条指定类型抄表（readingDate 相同时按 createdAt、id 倒序取最新）
+  /// 指定时间范围内最近一条指定类型抄表（readingDate 相同时按 createdAt、id 倒序取最新）
+  ///
+  /// 供两处使用：①generateBill 按账期区间取计费口径；②recordMeterEvent
+  /// 按录入日所在账期判断「修正=替换」；③录读数页判断当期是否已录入（显示「修正」）。
   Future<MeterEvent?> _meterInPeriod(
-      int contractId, MeterKind kind, BillingPeriod period) async {
+      int contractId, MeterKind kind, DateTime start, DateTime end) async {
     final rows = await (_db.select(_db.meterEvents)
           ..where((t) =>
               t.contractId.equals(contractId) &
               t.kind.equalsValue(kind) &
-              t.readingDate.isBetweenValues(period.periodStart, period.periodEnd))
+              t.readingDate.isBetweenValues(start, end))
           ..orderBy([
             (t) => OrderingTerm.desc(t.readingDate),
             (t) => OrderingTerm.desc(t.createdAt),
@@ -242,11 +245,37 @@ class BillingRepository {
     return rows.isEmpty ? null : rows.first;
   }
 
+  /// 录入日所在的账期（recordMeterEvent 修正语义用；无账期返回 null）
+  Future<BillingPeriod?> _periodCovering(int contractId, DateTime date) async {
+    final rows = await (_db.select(_db.billingPeriods)
+          ..where((t) =>
+              t.contractId.equals(contractId) &
+              t.periodStart.isSmallerOrEqualValue(date) &
+              t.periodEnd.isBiggerOrEqualValue(date)))
+        .get();
+    return rows.isEmpty ? null : rows.first;
+  }
+
+  /// 录读数页可见的账期抄表查询：当期账期内某表型的最近一条（无则 null）
+  ///
+  /// UI 用它判断「当期已录入 → 本次保存为修正替换」并展示基线口径。
+  Future<MeterEvent?> meterInCurrentPeriod(
+      int contractId, MeterKind kind) async {
+    final period = await currentPeriod(contractId);
+    if (period == null) return null;
+    return _meterInPeriod(
+        contractId, kind, period.periodStart, period.periodEnd);
+  }
+
   // ============ 抄表 ============
 
   /// 录入抄表（水/电），并重算覆盖当期的账单；返回 meter_event id
   ///
   /// 校验：新读数 < 上期读数 → 抛 [ArgumentError]（换表用 newMeterBase 语义，另行处理）。
+  ///
+  /// 修正语义（2026-12-06 bug 修复）：录入日所在账期内同一表型若已存在抄表
+  /// （录错后重录，含跨天修正），本次录入为「替换」——UPDATE 已有行（更新
+  /// reading，保留原 previousReading 账期基线），而不是追加新行导致旧值参与计费。
   Future<int> recordMeterEvent({
     required int contractId,
     required MeterKind kind,
@@ -257,10 +286,35 @@ class BillingRepository {
     String? photoPath,
     String? note,
   }) async {
+    final date = dayStart(readingDate ?? DateTime.now());
+
+    // 录入日所在账期内已有同表型抄表 → 修正=替换（UPDATE，基线不变）；
+    // 按账期查重而非按同一天，覆盖「昨天录错今天改」的跨天修正场景
+    final period = await _periodCovering(contractId, date);
+    final existing = period == null
+        ? null
+        : await _meterInPeriod(
+            contractId, kind, period.periodStart, period.periodEnd);
+    if (existing != null) {
+      if (reading < existing.previousReading && newMeterBase == null) {
+        throw ArgumentError('新读数小于上期读数（如换表请提供新表底数）');
+      }
+      await (_db.update(_db.meterEvents)
+            ..where((t) => t.id.equals(existing.id)))
+          .write(MeterEventsCompanion(
+        reading: Value(reading),
+        newMeterBase: Value(newMeterBase),
+        photoPath: photoPath == null ? const Value.absent() : Value(photoPath),
+        note: note == null ? const Value.absent() : Value(note),
+      ));
+      await recalcCurrentBill(contractId);
+      return existing.id;
+    }
+
+    // 账期内首条抄表 → 正常追加（previousReading 即账期基线）
     if (reading < previousReading && newMeterBase == null) {
       throw ArgumentError('新读数小于上期读数（如换表请提供新表底数）');
     }
-    final date = dayStart(readingDate ?? DateTime.now());
     final id = await _db.into(_db.meterEvents).insert(MeterEventsCompanion.insert(
           contractId: contractId,
           kind: kind,
@@ -301,8 +355,17 @@ class BillingRepository {
   /// 无已生成账单时：对当期调 [generateBill] 生成首张账单（录读数即出账，
   /// 与录读数页「保存后自动并入当前账单」文案一致）。此前为 no-op，
   /// 导致录读数后永远不出账单（真机冒烟发现的 bug）。
+  ///
+  /// 期次缺失兜底（2026-12-06 真机回归发现的 bug）：期次生成此前只挂在
+  /// 启动 bootstrap（通知权限授权才有）与「我的」页手动入口——新建合同后
+  /// 立刻录读数时 billing_periods 为空 → currentPeriod=null → 本方法静默
+  /// 返回，账单永远不出。现改为：无期次先 [ensurePeriods] 幂等补生成再重算。
   Future<void> recalcCurrentBill(int contractId) async {
-    final period = await currentPeriod(contractId);
+    var period = await currentPeriod(contractId);
+    if (period == null) {
+      await ensurePeriods(contractId);
+      period = await currentPeriod(contractId);
+    }
     if (period == null) return;
     // bills.periodId 唯一（幂等 upsert 依赖），首张与重算都是 generateBill
     await generateBill(period.id);

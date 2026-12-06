@@ -2,7 +2,9 @@
 ///
 /// M2：输入新读数 → 实时显示用量与费用 → 保存（recordMeterEvent → 重算当前账单）。
 /// M4.5：每张表可拍照/相册选图 → 时间水印 + 读数水印 → 保存时随 meter_event 存档。
-/// 读数回退（小于上期）时由仓库抛 ArgumentError，此处捕获提示。
+/// 修正语义（2026-12-06）：同一账期内同一表型再次保存 = 替换（基线不变，旧值不参与计费）。
+/// 焦点语义（2026-12-06）：数据一次性加载（initState），输入子树不因键入而重建；
+/// 水表回车跳电表，电表回车收键盘。
 library;
 
 import 'dart:io';
@@ -33,10 +35,23 @@ class MeterEntryPage extends ConsumerStatefulWidget {
 class _MeterEntryPageState extends ConsumerState<MeterEntryPage> {
   final _waterCtrl = TextEditingController();
   final _elecCtrl = TextEditingController();
+  // 独立焦点：水表回车跳电表，电表回车收键盘；字段常驻不被重建，键盘不再闪退
+  final _waterFocus = FocusNode();
+  final _elecFocus = FocusNode();
   final _picker = ImagePicker();
   final _wm = PhotoWatermarkService();
+  late final BillingRepository _repo;
   bool _saving = false;
   String? _error;
+  // 一次性加载状态（initState 后不再重建输入子树）
+  bool _loading = true;
+  String? _loadError;
+  // 各表「计费基线」：当期已录入 → 该行 previousReading（修正模式）；
+  // 当期未录入 → 全表最近一条 reading（正常模式）
+  double? _waterBaseline;
+  double? _elecBaseline;
+  bool _waterCorrecting = false; // 当期已录入 → 本次保存为修正替换
+  bool _elecCorrecting = false;
   // 待存档照片：kind → 原始字节（保存时叠加水印并写盘）
   Uint8List? _waterPhoto;
   Uint8List? _elecPhoto;
@@ -45,113 +60,165 @@ class _MeterEntryPageState extends ConsumerState<MeterEntryPage> {
   String? _photoError;
 
   @override
+  void initState() {
+    super.initState();
+    _repo = ref.read(billingRepositoryProvider);
+    _bootstrap();
+  }
+
+  /// 一次性加载价格缓存与各表基线（不再放 build 里的 FutureBuilder——
+  /// 之前每次键入触发 setState 重建 Future，输入子树被 loading 替换导致
+  /// 焦点丢失、键盘收起，即「输一个数字键盘就退出」的根因）
+  Future<void> _bootstrap() async {
+    try {
+      await _repo.loadPrices(widget.contractId);
+      final latestW =
+          await _repo.latestMeter(widget.contractId, MeterKind.water);
+      final latestE = await _repo
+          .latestMeter(widget.contractId, MeterKind.electricity);
+      final periodW = await _repo.meterInCurrentPeriod(
+          widget.contractId, MeterKind.water);
+      final periodE = await _repo.meterInCurrentPeriod(
+          widget.contractId, MeterKind.electricity);
+      if (!mounted) return;
+      setState(() {
+        _waterBaseline = periodW?.previousReading ?? latestW?.reading;
+        _elecBaseline = periodE?.previousReading ?? latestE?.reading;
+        _waterCorrecting = periodW != null;
+        _elecCorrecting = periodE != null;
+        _loading = false;
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _loadError = '加载失败：$e';
+          _loading = false;
+        });
+      }
+    }
+  }
+
+  @override
   void dispose() {
     _waterCtrl.dispose();
     _elecCtrl.dispose();
+    _waterFocus.dispose();
+    _elecFocus.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final repo = ref.read(billingRepositoryProvider);
     return Scaffold(
       appBar: AppBar(title: const Text('录读数')),
-      body: FutureBuilder<(MeterEvent?, MeterEvent?)>(
-        future: _load(repo),
-        builder: (context, snap) {
-          if (snap.connectionState != ConnectionState.done) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          final (water, elec) = snap.data ?? (null, null);
-          return ListView(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-            children: [
-              _MeterInputCard(
-                icon: '💧',
-                title: '水表（m³）',
-                lastReading: water?.reading,
-                unit: 'm³',
-                price: _priceOf(repo, MeterKind.water),
-                controller: _waterCtrl,
-                onChanged: (_) => setState(() {}),
-                photoPreview: _waterPreview,
-                onTakePhoto: () => _pickPhoto('w', fromCamera: true),
-                onPickGallery: () => _pickPhoto('w', fromCamera: false),
-                onRemovePhoto: () => setState(() {
-                  _waterPhoto = null;
-                  _waterPreview = null;
-                }),
-              ),
-              const SizedBox(height: 12),
-              _MeterInputCard(
-                icon: '⚡',
-                title: '电表（kWh）',
-                lastReading: elec?.reading,
-                unit: 'kWh',
-                price: _priceOf(repo, MeterKind.electricity),
-                controller: _elecCtrl,
-                onChanged: (_) => setState(() {}),
-                photoPreview: _elecPreview,
-                onTakePhoto: () => _pickPhoto('e', fromCamera: true),
-                onPickGallery: () => _pickPhoto('e', fromCamera: false),
-                onRemovePhoto: () => setState(() {
-                  _elecPhoto = null;
-                  _elecPreview = null;
-                }),
-              ),
-              if (_photoError != null) ...[
-                const SizedBox(height: 10),
-                Text(_photoError!,
-                    style: const TextStyle(
-                        fontSize: 13, color: Color(0xFFFF9500))),
-              ],
-              if (_error != null) ...[
-                const SizedBox(height: 10),
-                Text(
-                  _error!,
-                  style: const TextStyle(
-                      fontSize: 13, color: Color(0xFFFF3B30)),
-                ),
-              ],
-              const SizedBox(height: 16),
-              _PreviewCard(
-                water: _parse(_waterCtrl.text),
-                elec: _parse(_elecCtrl.text),
-                lastWater: water?.reading,
-                lastElec: elec?.reading,
-                waterPrice: _priceOf(repo, MeterKind.water),
-                elecPrice: _priceOf(repo, MeterKind.electricity),
-              ),
-              const SizedBox(height: 18),
-              FilledButton(
-                onPressed: _saving ? null : () => _save(repo),
-                child: _saving
-                    ? const SizedBox(
-                        height: 18,
-                        width: 18,
-                        child: CircularProgressIndicator(
-                            strokeWidth: 2, color: Colors.white),
-                      )
-                    : const Text('保存并计费'),
-              ),
-            ],
-          );
-        },
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : (_loadError != null ? _buildLoadError() : _buildForm()),
+    );
+  }
+
+  Widget _buildLoadError() {
+    return Center(
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Text(_loadError!,
+              style: const TextStyle(fontSize: 14, color: Color(0xFFFF3B30))),
+          const SizedBox(height: 12),
+          OutlinedButton(onPressed: _bootstrap, child: const Text('重试')),
+        ],
       ),
     );
   }
 
-  /// 预载价格缓存 + 最近水表/电表各一条
-  Future<(MeterEvent?, MeterEvent?)> _load(BillingRepository repo) async {
-    await repo.loadPrices(widget.contractId);
-    final water = await repo.latestMeter(widget.contractId, MeterKind.water);
-    final elec = await repo.latestMeter(widget.contractId, MeterKind.electricity);
-    return (water, elec);
+  Widget _buildForm() {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+      children: [
+        _MeterInputCard(
+          icon: '💧',
+          title: '水表（m³）',
+          correcting: _waterCorrecting,
+          baseline: _waterBaseline,
+          unit: 'm³',
+          price: _priceOf(MeterKind.water),
+          controller: _waterCtrl,
+          focusNode: _waterFocus,
+          textInputAction: TextInputAction.next,
+          onSubmitted: (_) => _elecFocus.requestFocus(),
+          photoPreview: _waterPreview,
+          onTakePhoto: () => _pickPhoto('w', fromCamera: true),
+          onPickGallery: () => _pickPhoto('w', fromCamera: false),
+          onRemovePhoto: () => setState(() {
+            _waterPhoto = null;
+            _waterPreview = null;
+          }),
+        ),
+        const SizedBox(height: 12),
+        _MeterInputCard(
+          icon: '⚡',
+          title: '电表（kWh）',
+          correcting: _elecCorrecting,
+          baseline: _elecBaseline,
+          unit: 'kWh',
+          price: _priceOf(MeterKind.electricity),
+          controller: _elecCtrl,
+          focusNode: _elecFocus,
+          textInputAction: TextInputAction.done,
+          onSubmitted: (_) => _elecFocus.unfocus(),
+          photoPreview: _elecPreview,
+          onTakePhoto: () => _pickPhoto('e', fromCamera: true),
+          onPickGallery: () => _pickPhoto('e', fromCamera: false),
+          onRemovePhoto: () => setState(() {
+            _elecPhoto = null;
+            _elecPreview = null;
+          }),
+        ),
+        if (_photoError != null) ...[
+          const SizedBox(height: 10),
+          Text(_photoError!,
+              style:
+                  const TextStyle(fontSize: 13, color: Color(0xFFFF9500))),
+        ],
+        if (_error != null) ...[
+          const SizedBox(height: 10),
+          Text(
+            _error!,
+            style: const TextStyle(fontSize: 13, color: Color(0xFFFF3B30)),
+          ),
+        ],
+        const SizedBox(height: 16),
+        // 只监听两个控制器：键入时仅重建预览卡，输入子树不动，焦点绝对稳定
+        AnimatedBuilder(
+          animation: Listenable.merge([_waterCtrl, _elecCtrl]),
+          builder: (context, _) => _PreviewCard(
+            water: _parse(_waterCtrl.text),
+            elec: _parse(_elecCtrl.text),
+            lastWater: _waterBaseline,
+            lastElec: _elecBaseline,
+            waterPrice: _priceOf(MeterKind.water),
+            elecPrice: _priceOf(MeterKind.electricity),
+          ),
+        ),
+        const SizedBox(height: 18),
+        FilledButton(
+          onPressed: _saving ? null : _save,
+          child: _saving
+              ? const SizedBox(
+                  height: 18,
+                  width: 18,
+                  child: CircularProgressIndicator(
+                      strokeWidth: 2, color: Colors.white),
+                )
+              : const Text('保存并计费'),
+        ),
+      ],
+    );
   }
 
   /// 从合同价格历史取当前单价（需先 loadPrices 预载缓存）
-  double _priceOf(BillingRepository repo, MeterKind kind) {
-    return repo.currentUnitPrice(widget.contractId, kind);
+  double _priceOf(MeterKind kind) {
+    return _repo.currentUnitPrice(widget.contractId, kind);
   }
 
   double? _parse(String text) {
@@ -218,37 +285,36 @@ class _MeterEntryPageState extends ConsumerState<MeterEntryPage> {
     return file.path;
   }
 
-  Future<void> _save(BillingRepository repo) async {
+  Future<void> _save() async {
     setState(() {
       _error = null;
       _saving = true;
     });
     try {
-      // 快照最近读数（保存过程中不再变化）
-      final lastWater = (await repo.latestMeter(widget.contractId, MeterKind.water))?.reading;
-      final lastElec = (await repo.latestMeter(widget.contractId, MeterKind.electricity))?.reading;
       final water = _parse(_waterCtrl.text);
       final elec = _parse(_elecCtrl.text);
       if (water == null && elec == null) {
         setState(() => _error = '请至少填写一项读数');
         return;
       }
+      // previousReading 传「基线」：当期已有抄表时仓库走替换路径（忽略该参数，
+      // 保留原基线）；当期首录时它=上期末读数，作为账期基线入库
       if (water != null) {
-        final id = await repo.recordMeterEvent(
+        final id = await _repo.recordMeterEvent(
           contractId: widget.contractId,
           kind: MeterKind.water,
           reading: water,
-          previousReading: lastWater ?? 0,
+          previousReading: _waterBaseline ?? 0,
         );
         await _persistPhoto(
             _waterPhoto, _waterPreview, 'w', water, id, 'm³');
       }
       if (elec != null) {
-        final id = await repo.recordMeterEvent(
+        final id = await _repo.recordMeterEvent(
           contractId: widget.contractId,
           kind: MeterKind.electricity,
           reading: elec,
-          previousReading: lastElec ?? 0,
+          previousReading: _elecBaseline ?? 0,
         );
         await _persistPhoto(
             _elecPhoto, _elecPreview, 'e', elec, id, 'kWh');
@@ -269,11 +335,14 @@ class _MeterInputCard extends StatelessWidget {
   const _MeterInputCard({
     required this.icon,
     required this.title,
-    required this.lastReading,
     required this.unit,
     required this.price,
     required this.controller,
-    required this.onChanged,
+    required this.focusNode,
+    required this.textInputAction,
+    required this.onSubmitted,
+    this.correcting = false,
+    this.baseline,
     this.photoPreview,
     this.onTakePhoto,
     this.onPickGallery,
@@ -282,11 +351,16 @@ class _MeterInputCard extends StatelessWidget {
 
   final String icon;
   final String title;
-  final double? lastReading;
   final String unit;
   final double price;
   final TextEditingController controller;
-  final ValueChanged<String> onChanged;
+  final FocusNode focusNode;
+  final TextInputAction textInputAction;
+  final ValueChanged<String> onSubmitted;
+  /// 当期已录入（修正模式）：本次保存会替换当期读数，基线不变
+  final bool correcting;
+  /// 计费基线读数（修正模式=当期行 previousReading；正常模式=上期末读数）
+  final double? baseline;
   final Uint8List? photoPreview; // 已叠时间水印的预览
   final VoidCallback? onTakePhoto;
   final VoidCallback? onPickGallery;
@@ -299,7 +373,10 @@ class _MeterInputCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0xFFE5E5EA)),
+        border: Border.all(
+            color: correcting
+                ? const Color(0xFFFFCC00)
+                : const Color(0xFFE5E5EA)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -313,30 +390,44 @@ class _MeterInputCard extends StatelessWidget {
                     style: const TextStyle(
                         fontSize: 15, fontWeight: FontWeight.w700)),
               ),
-              if (lastReading != null)
+              if (baseline != null)
                 Text(
-                  '上期 ${_fmt(lastReading!)}',
+                  '${correcting ? '基线' : '上期'} ${_fmt(baseline!)}',
                   style: const TextStyle(
                       fontSize: 12, color: Color(0xFF8E8E93)),
                 ),
             ],
           ),
+          if (correcting) ...[
+            const SizedBox(height: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFF8E1),
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: const Text(
+                '当期已录入，本次保存将替换读数（基线不变）',
+                style: TextStyle(fontSize: 11, color: Color(0xFFB8860B)),
+              ),
+            ),
+          ],
           const SizedBox(height: 10),
           TextField(
             controller: controller,
+            focusNode: focusNode,
             keyboardType:
                 const TextInputType.numberWithOptions(decimal: true),
-            textInputAction: TextInputAction.done,
-            onSubmitted: (_) => FocusScope.of(context).unfocus(),
+            textInputAction: textInputAction,
+            onSubmitted: onSubmitted,
             inputFormatters: [
               FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d{0,2}')),
             ],
             decoration: InputDecoration(
-              hintText: lastReading == null ? '首次录入' : '输入本期读数',
+              hintText: correcting ? '输入修正后的读数' : (baseline == null ? '首次录入' : '输入本期读数'),
               suffixText: unit,
               prefixIcon: const Icon(Icons.speed_outlined),
             ),
-            onChanged: onChanged,
           ),
           const SizedBox(height: 10),
           _PhotoStrip(
