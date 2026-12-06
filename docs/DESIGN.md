@@ -248,3 +248,12 @@ app_settings KV 设置（通知开关/时间/提前天数组合等）
 - **导出/恢复**：`exportBackup` 补导出 `payment_day_history`，恢复覆盖 13 表；`schemaVersion` 升 3。`buildMonthlyBillText` 修复无备注时输出 `📝 null` 的真实 bug（新测试暴露，先写失败测试再修）。
 - **验证**：`flutter --no-version-check test --no-pub` → **164 项全通过**；`flutter --no-version-check analyze --no-pub` → 0 error（11 条 info 为 lint 建议：use_build_context_synchronously / prefer_const / deprecated surfaceVariant / unused _modeLabel，不阻塞）。新增测试文件 `split_engine_test.dart`、`settings_repository_test.dart`，并为上述全部新功能补测试，遵循「新功能必带测试」铁律。
 - **已知不足**：① 无真机逐页截图回归（ACL 设备 `adb input tap` 点内容区无效，界面靠 widget 测试钉住）；② 提醒通知配置仅在 App 内生效，未做 iOS 真机通知排程验证；③ 合同附件 mime 为扩展名映射（非文件头探测）；④ `changePaymentDay` 无账期时 fallback 生效日 = 明天。
+
+## 13. Git 分支模型（2026-12-07 梳理定案）
+
+历史 M1~M10 均「feature 分支 → `--no-ff` 直接合 main」，与「main 只放里程碑」约定不符。本次兼容式梳理（历史提交不重写、不 force push）：
+
+- **分支职责**：`main` 只放可发布里程碑（每次一个 `--no-ff` 合并点 + tag `v0.x.y-mNN`）；`develop` 为日常集成分支；`feature/*`、`fix/*`、`docs/*` 从 `develop` 切、squash 合回 `develop`；`hotfix/*` 从 `main` 切、合 `main` 后 `--no-ff` 回灌 `develop`。
+- **本次动作**：① 从 main 切出 `develop` 并推送 `origin/develop`；② `feature/prototype-full-align` squash 合回 `develop`（提交 4901116），本轮 feature 分支保留至里程碑合并后再删；③ 删除已合进 main 的 3 个旧分支 `feature/ui-prototype-align`、`fix/m2-input-focus-meter-baseline`、`fix/m3-save-button-clipped`（远端本就不存在，无需 force push）。
+- **命名约定**：新分支带 issue 号（如 `feature/123-账单筛选`）；提交遵循 Conventional Commits（type 限 feat/fix/docs/style/refactor/perf/test/build/ci/chore/revert，中文描述），一个提交一件事；禁止向共享分支 force push。
+- **遗留**：`origin/main` 仍停在 b7f0827（含全部历史合并点），下次里程碑把 `develop` 用 `--no-ff` 合入 `main` 并打 tag，历史合并点保留不动。
