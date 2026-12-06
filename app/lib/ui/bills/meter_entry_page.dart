@@ -9,6 +9,7 @@ library;
 
 import 'dart:io';
 
+import 'package:go_router/go_router.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -95,8 +96,13 @@ class _MeterEntryPageState extends ConsumerState<MeterEntryPage> {
       final fees = await contractRepo.activeFees(widget.contractId);
       if (!mounted) return;
       setState(() {
-        _waterBaseline = periodW?.previousReading ?? latestW?.reading;
-        _elecBaseline = periodE?.previousReading ?? latestE?.reading;
+        // 换表后基线取新表底数（newMeterBase），否则取上期读数：
+        // 换表登记把旧表止数写进 reading、底数写进 newMeterBase，
+        // 后续正常录新表读数必须以底数为基线，否则被仓库校验拦住且计费错误。
+        _waterBaseline =
+            (periodW ?? latestW)?.newMeterBase ?? periodW?.previousReading ?? latestW?.reading;
+        _elecBaseline =
+            (periodE ?? latestE)?.newMeterBase ?? periodE?.previousReading ?? latestE?.reading;
         _waterCorrecting = periodW != null;
         _elecCorrecting = periodE != null;
         _contract = contract;
@@ -188,8 +194,8 @@ class _MeterEntryPageState extends ConsumerState<MeterEntryPage> {
           textInputAction: TextInputAction.next,
           onSubmitted: (_) => _elecFocus.requestFocus(),
           photoPreview: _waterPreview,
-          onTakePhoto: () => _pickPhoto('w', fromCamera: true),
-          onPickGallery: () => _pickPhoto('w', fromCamera: false),
+          onTakePhoto: () => _showPhotoInfo('w'),
+          onPickGallery: () => _showPhotoInfo('w'),
           onRemovePhoto: () => setState(() {
             _waterPhoto = null;
             _waterPreview = null;
@@ -208,8 +214,8 @@ class _MeterEntryPageState extends ConsumerState<MeterEntryPage> {
           textInputAction: TextInputAction.done,
           onSubmitted: (_) => _elecFocus.unfocus(),
           photoPreview: _elecPreview,
-          onTakePhoto: () => _pickPhoto('e', fromCamera: true),
-          onPickGallery: () => _pickPhoto('e', fromCamera: false),
+          onTakePhoto: () => _showPhotoInfo('e'),
+          onPickGallery: () => _showPhotoInfo('e'),
           onRemovePhoto: () => setState(() {
             _elecPhoto = null;
             _elecPreview = null;
@@ -245,7 +251,7 @@ class _MeterEntryPageState extends ConsumerState<MeterEntryPage> {
         ),
         const SizedBox(height: 18),
         FilledButton(
-          onPressed: _saving ? null : _save,
+          onPressed: _saving ? null : _confirmGenerate,
           child: _saving
               ? const SizedBox(
                   height: 18,
@@ -257,12 +263,20 @@ class _MeterEntryPageState extends ConsumerState<MeterEntryPage> {
         ),
         const SizedBox(height: 10),
         Center(
-          child: Text(
-            '🔁 换了新表？先在「合同 → 换表登记」登记底数，读数才准确',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: 12,
-              color: appPalette(context, PaletteSlot.textSecondary),
+          child: GestureDetector(
+            // 原型换表引导文案：点击直达换表登记页（不再让用户自己找入口）
+            onTap: () => context.go('/contracts/${widget.contractId}/meter-replace'),
+            behavior: HitTestBehavior.opaque,
+            child: const Padding(
+              padding: EdgeInsets.symmetric(vertical: 4, horizontal: 8),
+              child: Text(
+                '🔁 换了新表？点此登记底数，读数才准确 ›',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: RentBookColors.primary,
+                ),
+              ),
             ),
           ),
         ),
@@ -282,6 +296,168 @@ class _MeterEntryPageState extends ConsumerState<MeterEntryPage> {
   double? _parse(String text) {
     final v = double.tryParse(text.trim());
     return v;
+  }
+
+  /// 生成账单前确认弹窗（原型 sh-gen）：分项金额 + 合计 + 提醒排程说明，
+  /// 确认后才真正写库。金额口径与 _PreviewCard 完全一致。
+  Future<void> _confirmGenerate() async {
+    final water = _parse(_waterCtrl.text);
+    final elec = _parse(_elecCtrl.text);
+    final wUsage = (water != null && _waterBaseline != null && water >= _waterBaseline!)
+        ? water - _waterBaseline! : null;
+    final eUsage = (elec != null && _elecBaseline != null && elec >= _elecBaseline!)
+        ? elec - _elecBaseline! : null;
+    final wCost = wUsage == null ? null : (wUsage * _priceOf(MeterKind.water) * 100).round();
+    final eCost = eUsage == null ? null : (eUsage * _priceOf(MeterKind.electricity) * 100).round();
+    final rent = _contract?.monthlyRentCents;
+    final utilTotal = (wCost ?? 0) + (eCost ?? 0);
+    final total = rent == null
+        ? (wCost == null && eCost == null ? null : utilTotal + _fixedCents)
+        : rent + _fixedCents + utilTotal;
+    final month = _period?.periodEnd.month ?? DateTime.now().month;
+    final range = _period == null
+        ? ''
+        : '${_period!.periodStart.month}/${_period!.periodStart.day} ~ '
+            '${_period!.periodEnd.month}/${_period!.periodEnd.day} · '
+            '交租日 ${_period!.dueDate.day}';
+
+    final ok = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 18, 20, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('生成 $month 月账单',
+                  style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+              if (range.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(range,
+                      style: TextStyle(
+                          fontSize: 12,
+                          color: appPalette(context, PaletteSlot.textSecondary))),
+                ),
+              const SizedBox(height: 14),
+              _confirmLine('🏠 基本房租', rent == null ? null : formatCents(rent)),
+              _confirmLine('💧 水费', wCost == null ? null : formatCents(wCost)),
+              _confirmLine('⚡ 电费', eCost == null ? null : formatCents(eCost)),
+              if (_fixedCents > 0)
+                _confirmLine('📌 固定项（合同）', formatCents(_fixedCents)),
+              const Divider(height: 18),
+              _confirmLine('本单合计',
+                  total == null ? '—' : formatCents(total), bold: true),
+              const SizedBox(height: 10),
+              Text(
+                '💡 金额取自当前录入的读数；生成后账单状态为「待交」，并自动排程提醒：'
+                '提前 7/3/1 天、当天、逾期（各 09:00）。生成后可在账单详情调整。',
+                style: TextStyle(
+                    fontSize: 12,
+                    height: 1.5,
+                    color: appPalette(context, PaletteSlot.textSecondary)),
+              ),
+              const SizedBox(height: 16),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton(
+                  onPressed: () => Navigator.of(context).pop(true),
+                  child: const Text('确认生成'),
+                ),
+              ),
+              const SizedBox(height: 4),
+              SizedBox(
+                width: double.infinity,
+                child: TextButton(
+                  onPressed: () => Navigator.of(context).pop(false),
+                  child: const Text('再检查一下'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (ok == true && mounted) await _save();
+  }
+
+  Widget _confirmLine(String label, String? value, {bool bold = false}) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(label,
+                  style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: bold ? FontWeight.w700 : FontWeight.w400)),
+            ),
+            Text(value ?? '—',
+                style: TextStyle(
+                    fontSize: bold ? 17 : 14,
+                    fontWeight: bold ? FontWeight.w800 : FontWeight.w500,
+                    color: bold
+                        ? RentBookColors.primary
+                        : appPalette(context, PaletteSlot.textSecondary))),
+          ],
+        ),
+      );
+
+  /// 拍照/相册按钮先弹水印说明（原型 sh-photo），确认后再打开相机/相册。
+  Future<void> _showPhotoInfo(String kind) async {
+    final source = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 18, 20, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('拍照 / 上传读数照片',
+                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 12),
+              _confirmLine('拍摄来源', '相机（推荐）/ 相册'),
+              _confirmLine('时间水印', '自动叠加拍摄时间 · 不可关闭'),
+              _confirmLine('读数水印', '自动叠加当前录入读数'),
+              _confirmLine('位置水印', '默认关闭（可在设置开启）'),
+              _confirmLine('相册选图', '无拍摄时间时以录入时间为准'),
+              const SizedBox(height: 10),
+              Text(
+                '💡 照片存本机沙盒并随 iCloud 备份；分享账单时可选择附带照片',
+                style: TextStyle(
+                    fontSize: 12,
+                    height: 1.5,
+                    color: appPalette(context, PaletteSlot.textSecondary)),
+              ),
+              const SizedBox(height: 16),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  onPressed: () => Navigator.of(context).pop('camera'),
+                  icon: const Icon(Icons.photo_camera_outlined),
+                  label: const Text('📷 打开相机'),
+                ),
+              ),
+              const SizedBox(height: 4),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: () => Navigator.of(context).pop('gallery'),
+                  icon: const Icon(Icons.photo_outlined),
+                  label: const Text('🖼️ 从相册选择'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (source != null && mounted) {
+      await _pickPhoto(kind, fromCamera: source == 'camera');
+    }
   }
 
   /// 拍照/相册选图 → 立即叠加时间水印做预览（读数行在保存时才知道，暂只有时间行）

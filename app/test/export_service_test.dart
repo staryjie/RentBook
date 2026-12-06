@@ -91,6 +91,72 @@ void main() {
     });
   });
 
+  group('CSV 导出范围过滤', () {
+    /// 再造一份合同并生成一条账单，用于制造「另一合同 / 另一年」数据
+    Future<int> addContractWithBill({
+      required String title,
+      required int year,
+    }) async {
+      final id = await db.createContract(ContractsCompanion.insert(
+        title: title,
+        monthlyRentCents: 300000,
+        startDate: DateTime(year, 1, 1),
+        endDate: DateTime(year, 12, 31),
+        status: ContractDbStatus.active,
+      ));
+      await db.into(db.priceHistory).insert(PriceHistoryCompanion.insert(
+            contractId: id,
+            monthlyRentCents: 300000,
+            waterUnitPrice: 5.5,
+            elecUnitPrice: 1.2,
+            effectiveFrom: DateTime(year, 1, 1),
+          ));
+      await billing.ensurePeriods(id);
+      final period = (await (db.select(db.billingPeriods)
+            ..where((t) => t.contractId.equals(id)))
+          .get())
+          .first;
+      await billing.generateBill(period.id);
+      return id;
+    }
+
+    /// 读回 CSV 行：去掉 BOM 与尾换行，按行统计（表头 + N 条账单）
+    Future<List<String>> readCsvLines(String path) async {
+      final raw = await File(path).readAsString();
+      return raw.replaceFirst('\uFEFF', '').trim().split('\n');
+    }
+
+    test('exportBillsCsv(contractId:) 只导指定合同的账单', () async {
+      await billing.generateBill(periodId); // 合同 A：1 条 2026 年账单
+      final otherId = await addContractWithBill(title: '另一套房', year: 2025);
+
+      final allLines = await readCsvLines(await svc.exportBillsCsv());
+      expect(allLines.length, 3, reason: '无参数保持全量：表头 + 2 条账单');
+
+      final scopedLines =
+          await readCsvLines(await svc.exportBillsCsv(contractId: otherId));
+      expect(scopedLines.length, 2, reason: '按合同过滤后只剩 1 条账单');
+      expect(scopedLines[1], contains('另一套房'));
+      expect(scopedLines[1], isNot(contains('测试公寓')));
+    });
+
+    test('exportBillsCsv(year:) 只导指定账期年份的账单', () async {
+      await billing.generateBill(periodId); // 合同 A：1 条 2026 年账单
+      await addContractWithBill(title: '2025 老房', year: 2025);
+
+      final allLines = await readCsvLines(await svc.exportBillsCsv());
+      expect(allLines.length, 3);
+
+      final lines2025 = await readCsvLines(await svc.exportBillsCsv(year: 2025));
+      expect(lines2025.length, 2, reason: '2025 年仅 1 条账单');
+      expect(lines2025[1], contains('2025 老房'));
+
+      final lines2026 = await readCsvLines(await svc.exportBillsCsv(year: 2026));
+      expect(lines2026.length, 2, reason: '2026 年仅 setUp 合同的 1 条账单');
+      expect(lines2026[1], contains('测试公寓'));
+    });
+  });
+
   group('月账单文本', () {
     test('含明细行/合计/分摊，读数两位小数', () {
       final text = buildMonthlyBillText((

@@ -6,6 +6,7 @@
 /// /contracts/:id   合同详情
 /// /bills/:id       账单详情
 /// /bills/:id/meter 录读数（参数为合同 id，从账单详情/首页跳入）
+/// /contracts/:id/meter-replace 换表登记（参数为合同 id，从合同详情跳入）
 library;
 
 import 'package:go_router/go_router.dart';
@@ -14,6 +15,7 @@ import '../ui/home/home_page.dart';
 import '../ui/bills/bills_page.dart';
 import '../ui/bills/bill_detail_page.dart';
 import '../ui/bills/meter_entry_page.dart';
+import '../ui/bills/meter_replace_page.dart';
 import '../ui/stats/stats_page.dart';
 import '../ui/me/me_page.dart';
 import '../ui/contract/contract_edit_page.dart';
@@ -68,6 +70,12 @@ GoRouter buildRouter() => GoRouter(
         GoRoute(
           path: '/contracts/:id/edit',
           builder: (_, state) => ContractEditPage(
+            contractId: int.parse(state.pathParameters['id']!),
+          ),
+        ),
+        GoRoute(
+          path: '/contracts/:id/meter-replace',
+          builder: (_, state) => MeterReplacePage(
             contractId: int.parse(state.pathParameters['id']!),
           ),
         ),

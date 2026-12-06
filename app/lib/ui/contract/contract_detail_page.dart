@@ -65,6 +65,16 @@ class _ContractDetailPageState extends ConsumerState<ContractDetailPage> {
                 label: const Text('录读数 · 生成本期账单'),
               ),
               const SizedBox(height: 12),
+              // 换表登记（原型 s-replace）：登记旧表止数与新表底数，写入带
+              // newMeterBase 的 meter_event，后续读数按新表底数计费。
+              // 同录读数页用 push：根级全屏路由，go 会替换整个壳导致返回丢栈
+              OutlinedButton.icon(
+                onPressed: () =>
+                    context.push('/contracts/${widget.id}/meter-replace'),
+                icon: const Icon(Icons.swap_horiz, size: 20),
+                label: const Text('🔁 换表登记'),
+              ),
+              const SizedBox(height: 12),
               _DepositCard(c: c, onManage: () => _showDepositSheet(c)),
               const SizedBox(height: 12),
               _FeesCard(contractId: widget.id),

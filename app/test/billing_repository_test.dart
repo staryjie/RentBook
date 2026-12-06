@@ -113,6 +113,58 @@ void main() {
     expect(bill.totalCents, 260000 + 14700 + 5940);
   });
 
+  test('换表抄表（水）：newMeterBase 作基线，不用 previousReading', () async {
+    // 回归：generateBill 原用 reading - previousReading，换表后会算成
+    // 12.6 - 1075.6 的负用量，水费完全错误；应与统计口径一致取 newMeterBase。
+    final id = await seedContract();
+    await repo.ensurePeriods(id, lookAheadDays: 0);
+    final period = await repo.currentPeriod(id);
+    final billId = await repo.generateBill(period!.id);
+
+    await repo.recordMeterEvent(
+      contractId: id,
+      kind: MeterKind.water,
+      reading: 12.6,
+      previousReading: 1075.6,
+      newMeterBase: 0,
+    );
+
+    final rows = await (db.select(db.meterEvents)
+          ..where((t) =>
+              t.contractId.equals(id) & t.kind.equalsValue(MeterKind.water)))
+        .get();
+    expect(rows.single.newMeterBase, 0);
+    expect(rows.single.previousReading, 1075.6);
+
+    final bill = await (db.select(db.bills)..where((t) => t.id.equals(billId)))
+        .getSingle();
+    // 12.6 − 0 = 12.6 m³ × 5.5 = 69.3 元；若误用 1075.6 会得到负金额
+    expect(bill.waterCents, 6930);
+    expect(bill.totalCents, 260000 + 6930);
+  });
+
+  test('换表抄表（电）：同样按 newMeterBase 作基线', () async {
+    final id = await seedContract();
+    await repo.ensurePeriods(id, lookAheadDays: 0);
+    final period = await repo.currentPeriod(id);
+    final billId = await repo.generateBill(period!.id);
+
+    await repo.recordMeterEvent(
+      contractId: id,
+      kind: MeterKind.electricity,
+      reading: 180,
+      previousReading: 5000,
+      newMeterBase: 100,
+    );
+
+    final bill = await (db.select(db.bills)..where((t) => t.id.equals(billId)))
+        .getSingle();
+    // (180 − 100) × 1.2 = 96 元；若误用 5000 基线会得到负金额
+    expect(bill.elecCents, 9600);
+    expect(bill.waterCents, 0);
+    expect(bill.totalCents, 260000 + 9600);
+  });
+
   test('读数回退被拒绝', () async {
     final id = await seedContract();
     expect(
@@ -124,6 +176,42 @@ void main() {
       ),
       throwsArgumentError,
     );
+  });
+
+  test('换表后正常录数（替换路径）：不改 newMeterBase、按底数校验读数', () async {
+    // 回归：换表登记写 reading=旧表止数、newMeterBase=新表底数；
+    // 之后录新表读数（<旧表止数但>底数）走账期替换路径，
+    // ①校验基线必须是 newMeterBase（否则误判回退抛错）；
+    // ②replace 不得把 newMeterBase 清成 null（否则计费又退回 previousReading 得负用量）。
+    final id = await seedContract();
+    await repo.ensurePeriods(id, lookAheadDays: 0);
+    final period = await repo.currentPeriod(id);
+    final billId = await repo.generateBill(period!.id);
+
+    await repo.recordMeterEvent(
+      contractId: id,
+      kind: MeterKind.water,
+      reading: 1075.6, // 旧表止数
+      previousReading: 1070.0,
+      newMeterBase: 0,
+    );
+    await repo.recordMeterEvent(
+      contractId: id,
+      kind: MeterKind.water,
+      reading: 12.6, // 新表读数（远小于旧表止数，但不小于底数 0）
+      previousReading: 0, // 页面传来的基线=newMeterBase
+    );
+
+    final rows = await (db.select(db.meterEvents)
+          ..where((t) =>
+              t.contractId.equals(id) & t.kind.equalsValue(MeterKind.water)))
+        .get();
+    expect(rows.length, 1, reason: '账期内替换，不追加新行');
+    expect(rows.single.reading, 12.6);
+    expect(rows.single.newMeterBase, 0, reason: '换表底数不得被普通录数清掉');
+    final bill = await (db.select(db.bills)..where((t) => t.id.equals(billId)))
+        .getSingle();
+    expect(bill.waterCents, 6930); // (12.6 − 0) × 5.5
   });
 
   test('首次录读数（无已生成账单）→ 自动生成当期账单', () async {

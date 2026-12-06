@@ -20,6 +20,16 @@ import '../../providers/providers.dart';
 /// 提醒开关的本地存储 key（M4 用 SharedPreferences，设置页后续统一迁 app_settings KV）
 const _kReminderEnabled = 'reminder.enabled';
 
+/// CSV 导出范围（底部弹窗单选；对应原型 sh-export 的三个 chip）
+enum _CsvExportScope {
+  currentContract('当前合同全部'),
+  thisYear('今年'),
+  allHistory('全部历史');
+
+  const _CsvExportScope(this.label);
+  final String label;
+}
+
 /// 我的 Tab
 class MePage extends ConsumerStatefulWidget {
   const MePage({super.key});
@@ -124,17 +134,118 @@ class _MePageState extends ConsumerState<MePage> {
 
   // ============ M6：导出与备份 ============
 
-  /// 导出账单 CSV 并拉起分享
+  /// 导出账单 CSV：先选范围，再生成文件并拉起分享
   Future<void> _exportCsv() async {
+    final scope = await _showCsvExportSheet();
+    if (scope == null || !mounted) return;
+
+    int? contractId;
+    int? year;
+    switch (scope) {
+      case _CsvExportScope.currentContract:
+        // 合同列表流保证「进行中在前」：优先取第一份进行中合同。
+        // 只有一份合同都没有时才降级为全量导出。
+        final contracts = ref.read(contractsProvider).valueOrNull ?? <Contract>[];
+        final active = contracts.where((c) => c.status == ContractStatus.active);
+        final target = active.isNotEmpty
+            ? active.first
+            : (contracts.isNotEmpty ? contracts.first : null);
+        contractId = target?.id;
+      case _CsvExportScope.thisYear:
+        year = DateTime.now().year;
+      case _CsvExportScope.allHistory:
+        break;
+    }
+
     final messenger = ScaffoldMessenger.of(context);
-    final path = await ref.read(exportServiceProvider).exportBillsCsv();
-    if (!mounted) return;
     try {
-      await ref.read(exportServiceProvider).shareFile(path, subject: 'RentBook 账单导出');
+      final path = await ref.read(exportServiceProvider).exportBillsCsv(
+            contractId: contractId,
+            year: year,
+          );
+      if (!mounted) return;
+      await ref
+          .read(exportServiceProvider)
+          .shareFile(path, subject: 'RentBook 账单导出');
+      if (!mounted) return;
       messenger.showSnackBar(SnackBar(content: Text('CSV 已生成：$path')));
     } on IOException catch (e) {
+      if (!mounted) return;
       messenger.showSnackBar(SnackBar(content: Text('导出失败：$e')));
     }
+  }
+
+  /// 导出范围底部弹窗：确认返回所选范围，取消（下滑/点外部）返回 null
+  Future<_CsvExportScope?> _showCsvExportSheet() {
+    return showModalBottomSheet<_CsvExportScope>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        var selected = _CsvExportScope.currentContract;
+        return StatefulBuilder(
+          builder: (sheetCtx, setState) => Container(
+            decoration: BoxDecoration(
+              color: appPalette(sheetCtx, PaletteSlot.card),
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(18)),
+            ),
+            padding: const EdgeInsets.fromLTRB(16, 18, 16, 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('导出账单 CSV',
+                    style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                        color: appPalette(sheetCtx, PaletteSlot.textPrimary))),
+                const SizedBox(height: 14),
+                Text('导出范围',
+                    style: TextStyle(
+                        fontSize: 13,
+                        color: appPalette(sheetCtx, PaletteSlot.textSecondary))),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final scope in _CsvExportScope.values)
+                      _CsvScopeChip(
+                        label: scope.label,
+                        selected: selected == scope,
+                        onTap: () => setState(() => selected = scope),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                Text('包含列',
+                    style: TextStyle(
+                        fontSize: 13,
+                        color: appPalette(sheetCtx, PaletteSlot.textSecondary))),
+                const SizedBox(height: 8),
+                // 当前 CSV builder 为固定列，暂无列开关：如实说明，不做假开关
+                Text('CSV 固定包含：账期/分项金额/用量/单价/状态；分摊明细二期支持',
+                    style: TextStyle(
+                        fontSize: 12,
+                        color: appPalette(sheetCtx, PaletteSlot.textSecondary))),
+                const SizedBox(height: 10),
+                Text('💡 UTF-8 BOM 编码，Excel 直接打开不乱码',
+                    style: TextStyle(
+                        fontSize: 12,
+                        color: appPalette(sheetCtx, PaletteSlot.textSecondary))),
+                const SizedBox(height: 16),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton(
+                    onPressed: () => Navigator.of(sheetCtx).pop(selected),
+                    child: const Text('导出'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
   }
 
   /// 全量 JSON 备份并拉起分享（保存到文件/iCloud 均可）
@@ -288,7 +399,7 @@ class _MePageState extends ConsumerState<MePage> {
                   _Tile(
                     icon: '📊',
                     label: '导出账单 CSV',
-                    note: '全部账单流水，Excel 可直接打开',
+                    note: '按范围导出，Excel 可直接打开',
                     onTap: _exportCsv,
                   ),
                   _Tile(
@@ -388,6 +499,46 @@ class _Tile extends StatelessWidget {
         trailing: const Icon(Icons.chevron_right, color: Color(0xFFC7C7CC)),
         onTap: onTap,
       );
+}
+
+/// CSV 导出范围 chip（选中实心主色，未选浅底；与账单筛选 chip 同风格）
+class _CsvScopeChip extends StatelessWidget {
+  const _CsvScopeChip({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        height: 36,
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: selected
+              ? RentBookColors.primary
+              : appPalette(context, PaletteSlot.chipBg),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 13,
+            color: selected
+                ? Colors.white
+                : appPalette(context, PaletteSlot.chipText),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// M10 外观选择 tile：跟随系统 / 浅色 / 深色 三分段

@@ -33,21 +33,39 @@ class ExportService {
 
   // ============ CSV 导出 ============
 
-  /// 全部账单 → CSV 文件（UTF-8 BOM），返回文件路径
-  Future<String> exportBillsCsv() async {
-    final rows = await _collectBillEntries();
+  /// 按可选范围导出账单 → CSV 文件（UTF-8 BOM），返回文件路径
+  ///
+  /// * [contractId]：仅导出指定合同的账单
+  /// * [year]：仅导出账期开始时间落在该自然年的账单
+  /// * 两者均不传时保持原行为：全量导出
+  Future<String> exportBillsCsv({int? contractId, int? year}) async {
+    final rows = await _collectBillEntries(contractId: contractId, year: year);
     final csv = buildBillsCsv(rows);
     return _writeTemp('rentbook_bills', '.csv',
         utf8.encode('\uFEFF$csv')); // BOM + UTF-8
   }
 
   /// 汇总账单行（联账期与合同标题；金额分原样，展示层转换）
-  Future<List<BillCsvEntry>> _collectBillEntries() async {
+  Future<List<BillCsvEntry>> _collectBillEntries({
+    int? contractId,
+    int? year,
+  }) async {
     final query = _db.select(_db.bills).join([
       innerJoin(_db.billingPeriods,
           _db.billingPeriods.id.equalsExp(_db.bills.periodId)),
       innerJoin(_db.contracts, _db.contracts.id.equalsExp(_db.bills.contractId)),
     ]);
+    // 合同过滤：只保留指定合同的账单
+    if (contractId != null) {
+      query.where(_db.bills.contractId.equals(contractId));
+    }
+    // 年份过滤：账期开始时间落在 [year, year + 1) 区间内
+    if (year != null) {
+      query.where(_db.billingPeriods.periodStart
+              .isBiggerOrEqualValue(DateTime(year)) &
+          _db.billingPeriods.periodStart
+              .isSmallerThanValue(DateTime(year + 1)));
+    }
     query.orderBy([OrderingTerm.asc(_db.billingPeriods.dueDate)]);
     final rows = await query.get();
     return rows.map((r) {

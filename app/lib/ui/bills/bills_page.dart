@@ -1,8 +1,9 @@
-/// 账单列表 Tab —— 状态筛选 + 卡片列表（原型 s-bills L209-222 还原）
+/// 账单列表 Tab —— 多维筛选（状态多选 / 年份 / 合同）+ 卡片列表（原型 s-bills 还原）
 ///
-/// 原型结构：nav 右上「筛选」action（原型为弹窗；本页已用四段 seg 内联筛选，
-/// action 改为打开同一组筛选的弹窗简化版）+ 卡片列表 + 归档小字。
-/// M2：全部/待交/已交/逾期 四段筛选（overdue 为展示态：pending+过期）。
+/// 原型结构：nav 右上「筛选」action 打开筛选弹窗（原型 sh-filter：
+/// 状态多选 + 年份单选 + 合同单选 + 应用/重置）+ 四段 seg 快捷筛选 + 卡片列表 + 归档小字。
+/// 状态支持多选（all 与其他互斥）；年份/合同过滤因 provider 不支持，在 UI 层完成。
+/// overdue 为展示态（pending+过期），由 repository 按交租日解析。
 library;
 
 import 'package:flutter/material.dart';
@@ -14,6 +15,7 @@ import '../../core/theme.dart';
 import '../../core/palette.dart';
 import '../../data/app_database.dart';
 import '../../data/billing_repository.dart';
+import '../../domain/contract.dart';
 import '../../providers/providers.dart';
 
 /// 筛选段
@@ -44,11 +46,68 @@ class BillsPage extends ConsumerStatefulWidget {
 }
 
 class _BillsPageState extends ConsumerState<BillsPage> {
-  _Filter _filter = _Filter.all;
+  /// 状态多选集合：默认「全部」语义；all 与其他项互斥
+  Set<_Filter> _selected = {_Filter.all};
+
+  /// 传给 billsProvider 的状态参数（缓存实例，避免每次 build 生成新 List 导致 provider 反复重建）
+  List<BillDbStatus>? _statuses;
+
+  /// 年份筛选：null 表示全部
+  int? _year;
+
+  /// 合同筛选：null 表示全部
+  int? _contractId;
+
+  @override
+  void initState() {
+    super.initState();
+    _statuses = _computeStatuses(_selected);
+  }
+
+  /// 把多选状态集合合并成 provider 需要的数据库状态列表
+  /// （含 all 或空集 → null 表示不过滤；overdue 交给 repository 按展示态解析）
+  List<BillDbStatus>? _computeStatuses(Set<_Filter> selected) {
+    if (selected.isEmpty || selected.contains(_Filter.all)) return null;
+    final merged = <BillDbStatus>{};
+    for (final f in selected) {
+      merged.addAll(f.statuses ?? const <BillDbStatus>[]);
+    }
+    return merged.toList();
+  }
+
+  /// 统一更新状态选择（同步刷新缓存的 provider 参数）
+  void _setSelected(Set<_Filter> next) {
+    setState(() {
+      _selected = next;
+      _statuses = _computeStatuses(next);
+    });
+  }
+
+  /// 状态切换：all 与其他互斥，选中即刷新（由调用方决定是否关弹窗）
+  void _toggleStatus(_Filter f) {
+    final next = Set<_Filter>.from(_selected);
+    if (f == _Filter.all) {
+      // 点「全部」直接回到单选全部
+      next
+        ..clear()
+        ..add(_Filter.all);
+    } else {
+      // 点具体状态：先移除 all，再按需增删；全清则回退到全部
+      next.remove(_Filter.all);
+      if (next.contains(f)) {
+        next.remove(f);
+      } else {
+        next.add(f);
+      }
+      if (next.isEmpty) next.add(_Filter.all);
+    }
+    _setSelected(next);
+  }
 
   @override
   Widget build(BuildContext context) {
-    final bills = ref.watch(billsProvider(_filter.statuses));
+    final bills = ref.watch(billsProvider(_statuses));
+    final contracts = ref.watch(contractsProvider);
     return Scaffold(
       backgroundColor: appPalette(context, PaletteSlot.scaffold),
       appBar: AppBar(
@@ -56,7 +115,10 @@ class _BillsPageState extends ConsumerState<BillsPage> {
         actions: [
           // 原型 nav 右上「筛选」action：打开筛选弹窗（与 seg 同一状态源）
           TextButton(
-            onPressed: () => _showFilterSheet(),
+            onPressed: () => _showFilterSheet(
+                  bills.value ?? const <BillView>[],
+                  contracts.value ?? const <Contract>[],
+                ),
             child: const Text(
               '筛选',
               style: TextStyle(
@@ -81,8 +143,8 @@ class _BillsPageState extends ConsumerState<BillsPage> {
                       padding: EdgeInsets.only(right: f == _Filter.overdue ? 0 : 8),
                       child: _FilterChip(
                         label: f.label,
-                        selected: _filter == f,
-                        onTap: () => setState(() => _filter = f),
+                        selected: _selected.length == 1 && _selected.contains(f),
+                        onTap: () => _setSelected({f}),
                       ),
                     ),
                   ),
@@ -93,14 +155,27 @@ class _BillsPageState extends ConsumerState<BillsPage> {
             child: bills.when(
               loading: () => const Center(child: CircularProgressIndicator()),
               error: (e, _) => Center(child: Text('加载失败：$e')),
-              data: (list) => list.isEmpty
-                  ? const _EmptyBills()
-                  : ListView.separated(
-                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-                      itemCount: list.length,
-                      separatorBuilder: (_, __) => const SizedBox(height: 10),
-                      itemBuilder: (_, i) => _BillCard(view: list[i]),
-                    ),
+              data: (list) {
+                // provider 不支持年份/合同维度，在 UI 层按当前选择过滤
+                var visible = list;
+                if (_year != null) {
+                  visible =
+                      visible.where((v) => v.periodStart.year == _year).toList();
+                }
+                if (_contractId != null) {
+                  visible = visible
+                      .where((v) => v.bill.contractId == _contractId)
+                      .toList();
+                }
+                return visible.isEmpty
+                    ? const _EmptyBills()
+                    : ListView.separated(
+                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                        itemCount: visible.length,
+                        separatorBuilder: (_, __) => const SizedBox(height: 10),
+                        itemBuilder: (_, i) => _BillCard(view: visible[i]),
+                      );
+              },
             ),
           ),
           // 归档小字（原型 L220）
@@ -119,44 +194,156 @@ class _BillsPageState extends ConsumerState<BillsPage> {
     );
   }
 
-  /// 筛选弹窗（原型 sh-filter 的简化版：同一份 chips，选中即关闭）
-  void _showFilterSheet() {
+  /// 筛选弹窗（原型 sh-filter：状态多选 + 年份单选 + 合同单选 + 应用/重置）
+  ///
+  /// [allBills] / [allContracts] 由 build 传入，用于生成年份与合同选项；
+  /// 年份从当前（状态过滤后的）账单列表动态提取，倒序排列。
+  void _showFilterSheet(
+    List<BillView> allBills,
+    List<Contract> allContracts,
+  ) {
+    final yearSet = <int>{};
+    for (final v in allBills) {
+      yearSet.add(v.periodStart.year);
+    }
+    final years = yearSet.toList()..sort((a, b) => b.compareTo(a)); // 年份倒序
+
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.transparent,
-      builder: (ctx) => Container(
-        decoration: BoxDecoration(
-          color: appPalette(ctx, PaletteSlot.card),
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(18)),
-        ),
-        padding: const EdgeInsets.fromLTRB(16, 18, 16, 24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('筛选账单',
-                style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                    color: appPalette(ctx, PaletteSlot.textPrimary))),
-            const SizedBox(height: 14),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final f in _Filter.values)
-                  _FilterChip(
-                    label: f.label,
-                    selected: _filter == f,
-                    onTap: () {
-                      setState(() => _filter = f);
-                      Navigator.of(ctx).pop();
-                    },
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          // 分组小标题
+          Widget sectionLabel(String text) => Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Text(
+                  text,
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: appPalette(ctx, PaletteSlot.textSecondary),
                   ),
+                ),
+              );
+
+          return Container(
+            decoration: BoxDecoration(
+              color: appPalette(ctx, PaletteSlot.card),
+              borderRadius:
+                  const BorderRadius.vertical(top: Radius.circular(18)),
+            ),
+            padding: const EdgeInsets.fromLTRB(16, 18, 16, 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('筛选账单',
+                    style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                        color: appPalette(ctx, PaletteSlot.textPrimary))),
+                const SizedBox(height: 16),
+                // ① 状态（可多选）：选中即刷新列表与 seg，但弹窗保持打开
+                sectionLabel('状态（可多选）'),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final f in _Filter.values)
+                      _FilterChip(
+                        label: f.label,
+                        selected: _selected.contains(f),
+                        onTap: () {
+                          _toggleStatus(f); // 内部已触发父 setState
+                          setSheetState(() {}); // 刷新弹窗内 chip 高亮
+                        },
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                // ② 年份（单选）：null 表示全部
+                sectionLabel('年份'),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    _FilterChip(
+                      label: '全部',
+                      selected: _year == null,
+                      onTap: () {
+                        setState(() => _year = null);
+                        setSheetState(() {});
+                      },
+                    ),
+                    for (final y in years)
+                      _FilterChip(
+                        label: '$y',
+                        selected: _year == y,
+                        onTap: () {
+                          setState(() => _year = y);
+                          setSheetState(() {});
+                        },
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                // ③ 合同（单选）：null 表示全部
+                sectionLabel('合同'),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    _FilterChip(
+                      label: '全部',
+                      selected: _contractId == null,
+                      onTap: () {
+                        setState(() => _contractId = null);
+                        setSheetState(() {});
+                      },
+                    ),
+                    for (final c in allContracts)
+                      _FilterChip(
+                        label: c.title,
+                        selected: _contractId == c.id,
+                        onTap: () {
+                          setState(() => _contractId = c.id);
+                          setSheetState(() {});
+                        },
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 18),
+                // 应用（关闭并保持当前选择）/ 重置（清空并关闭）
+                Row(
+                  children: [
+                    Expanded(
+                      child: _ActionButton(
+                        label: '应用',
+                        primary: true,
+                        onTap: () => Navigator.of(ctx).pop(),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: _ActionButton(
+                        label: '重置',
+                        primary: false,
+                        onTap: () {
+                          setState(() {
+                            _selected = {_Filter.all};
+                            _statuses = _computeStatuses(_selected);
+                            _year = null;
+                            _contractId = null;
+                          });
+                          Navigator.of(ctx).pop();
+                        },
+                      ),
+                    ),
+                  ],
+                ),
               ],
             ),
-          ],
-        ),
+          );
+        },
       ),
     );
   }
@@ -196,6 +383,49 @@ class _FilterChip extends StatelessWidget {
             color: selected
                 ? Colors.white
                 : appPalette(context, PaletteSlot.chipText),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 弹窗操作按钮（应用=实心主色，重置=浅底描边）
+class _ActionButton extends StatelessWidget {
+  const _ActionButton({
+    required this.label,
+    required this.primary,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool primary;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        height: 44,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: primary
+              ? RentBookColors.primary
+              : appPalette(context, PaletteSlot.chipBg),
+          borderRadius: BorderRadius.circular(10),
+          border: primary
+              ? null
+              : Border.all(color: appPalette(context, PaletteSlot.border)),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+            color: primary
+                ? Colors.white
+                : appPalette(context, PaletteSlot.textPrimary),
           ),
         ),
       ),

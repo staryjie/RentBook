@@ -221,9 +221,20 @@ app_settings KV 设置（通知开关/时间/提前天数组合等）
 
 - **验证通过**：拍照选图（自动叠「已加时间水印」缩略图）、筛选（状态 chips 选中即关）、标记已交（5 支付方式 + 未选禁用确认）、手动调整（减免/补收 + 金额 + 备注）、调价（自动算下期生效日 2027-02-06 + 当前值预填）、添加室友（姓名+备注）、结束合同（押金结算 4 状态 + 不可撤销警告）、从备份恢复（覆盖警告 + 红色恢复按钮）、CSV 导出（直出系统分享面板，文件名 rentbook_bills_YYYY-MM-DD_HH-mm-ss.csv）；测试通知（toast + 通知栏）、导入历史账单（CSV/手动两入口）、合同详情/编辑、账单详情（已交/待交态按钮组、分摊空态）。
 - **发现并修复的 bug**：账单详情分摊空态「去添加室友 ›」原跳 `/contracts/:id/roommates`（无此路由，真机报 Page Not Found）；改为跳 `/contracts/:id`（合同详情页的「👥 室友」卡内添加），已加注释。
-- **已知差异/未完成**（非 bug，原型有而 Flutter 取舍或未落地）：
-  1. 拍照水印说明弹窗（原型 sh-photo）未实现——点拍照直接调起系统相机；水印功能本身正常。
-  2. 生成账单确认弹窗（原型 sh-gen）未实现——点「生成账单」直接保存，无二次确认。
-  3. 换表登记页（原型 s-replace）未实现——录读数页底部仅有「合同 → 换表登记」引导文案，但合同详情无该入口（数据层 `meter_events.newMeterBase` 已支持换表语义，UI 未接）。
-  4. 筛选弹窗为简化版：只有状态 chips，无原型中的年份/合同维度。
-  5. CSV 导出无确认弹窗（原型 sh-export），点击直接生成并调系统分享。
+- **已知差异已于 2026-12-06 当晚全部补齐**（对应原型逐项落地，见 §11）：
+  1. 拍照水印说明弹窗（sh-photo）：点拍照/相册先弹水印规则说明，再选相机/相册。
+  2. 生成账单确认弹窗（sh-gen）：点「生成账单」先弹分项明细+合计+提醒排程说明，确认才写库。
+  3. 换表登记页（s-replace）：新增 `/contracts/:id/meter-replace`，合同详情与录读数页均有入口；同步修复计费基线（newMeterBase 优先）与换表后正常录数的替换校验/底数保留。
+  4. 筛选弹窗：状态多选 + 年份 + 合同维度，选中即刷新、不自动关，应用/重置按原型。
+  5. CSV 导出确认弹窗（sh-export）：范围（当前合同/今年/全部历史）+ 列说明 + BOM 提示，过滤真正生效。
+
+## 11. 补齐原型差异（2026-12-06）
+
+逐项对齐原型 DOM（sh-filter/sh-export/sh-gen/sh-photo/s-replace），Flutter 侧改动：
+
+- **换表登记**：`ui/bills/meter_replace_page.dart`（水/电切换、旧表止数/新表底数/日期/备注、分段用量预览）+ `core/router.dart` 根级路由 `/contracts/:id/meter-replace` + `ui/contract/contract_detail_page.dart` 入口按钮；录读数页底部引导文案改为可点击直达。计费口径与统计侧统一为 `reading - (newMeterBase ?? previousReading)`（`data/billing_repository.dart::_billableUsage`），`generateBill` 两条水电计费均改用它。
+- **换表链路闭环**（agent 复核发现并修复）：`recordMeterEvent` 账期替换路径 ①校验基线改用 `existing.newMeterBase ?? existing.previousReading`（换表后读新表数字远小于旧表止数，避免误判回退抛错）；②`newMeterBase` 在无显式传入时用 `Value.absent()` 保留已登记底数（否则被清成 null，计费退回 previousReading 得负用量）。`meter_entry_page.dart` 的录入基线同样改为 `(periodW ?? latestW)?.newMeterBase ?? previousReading ?? reading`。新增回归测试覆盖换表后正常录数。
+- **确认弹窗**：`meter_entry_page.dart` 新增 `_confirmGenerate`（分项/合计/提醒档位 提前7/3/1天+当天+逾期 09:00，按 reminder_engine 实现而非原型简版文案）与 `_showPhotoInfo`（水印规则 5 行 + 打开相机/从相册选择），确认后才执行原保存/选图逻辑。
+- **筛选**：`ui/bills/bills_page.dart` 状态 Set 多选（all 互斥）+ 年份/合同 UI 层过滤，弹窗 `StatefulBuilder` 选中即刷新不关窗，应用/重置按钮。
+- **CSV 导出**：`data/export_service.dart::exportBillsCsv({int? contractId, int? year})` 加过滤参数，`_collectBillEntries` 同步（不传参保持全量向后兼容）；`ui/me/me_page.dart` 确认弹窗选范围后调用。
+- **验证**：`flutter --no-version-check analyze --no-pub` → No issues found；`flutter --no-version-check test --no-pub` → 137 项全通过（新增换表回归 1 + 换表 agent 2 + CSV agent 2）。

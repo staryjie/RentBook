@@ -172,13 +172,16 @@ class BillingRepository {
         period.periodStart, period.periodEnd);
     final elec = await _meterInPeriod(period.contractId, MeterKind.electricity,
         period.periodStart, period.periodEnd);
+    // 换表口径（与 stats_repository._usageOf 一致）：newMeterBase 优先作基线。
+    // 此前直接用 previousReading，换表后（如新表读数 12.6、底数 0、旧表止数 1075.6）
+    // 会算成 12.6-1075.6 的负用量，账单金额完全错误。
     final waterCents = water == null
         ? 0
-        : ((water.reading - water.previousReading) * price.waterUnitPrice * 100)
+        : (_billableUsage(water) * price.waterUnitPrice * 100)
             .round();
     final elecCents = elec == null
         ? 0
-        : ((elec.reading - elec.previousReading) * price.elecUnitPrice * 100)
+        : (_billableUsage(elec) * price.elecUnitPrice * 100)
             .round();
 
     // 4. 固定项（已启用 + 已生效）
@@ -227,6 +230,13 @@ class BillingRepository {
         .write(const BillingPeriodsCompanion(generated: Value(true)));
     return existingBill.id;
   }
+
+  /// 计费用量口径：换表时以新表底数为基线，否则以上期读数为基线。
+  ///
+  /// 与统计仓库用量口径的唯一区别是不把「基线 0」当无基线——
+  /// 账单侧换表后首段用量本就应从底数 0 起算（如 12.6 − 0 = 12.6）。
+  double _billableUsage(MeterEvent m) =>
+      m.reading - (m.newMeterBase ?? m.previousReading);
 
   /// 指定时间范围内最近一条指定类型抄表（readingDate 相同时按 createdAt、id 倒序取最新）
   ///
@@ -299,14 +309,19 @@ class BillingRepository {
         : await _meterInPeriod(
             contractId, kind, period.periodStart, period.periodEnd);
     if (existing != null) {
-      if (reading < existing.previousReading && newMeterBase == null) {
+      // 换表后录新表读数：比较基线用 newMeterBase（新表底数），不是旧表 previousReading
+      final existingBaseline = existing.newMeterBase ?? existing.previousReading;
+      if (reading < existingBaseline && newMeterBase == null) {
         throw ArgumentError('新读数小于上期读数（如换表请提供新表底数）');
       }
       await (_db.update(_db.meterEvents)
             ..where((t) => t.id.equals(existing.id)))
           .write(MeterEventsCompanion(
         reading: Value(reading),
-        newMeterBase: Value(newMeterBase),
+        // 换表底数一旦登记，普通录数/修正不得清掉（absent = 保持原值）
+        newMeterBase: newMeterBase == null
+            ? const Value.absent()
+            : Value(newMeterBase),
         photoPath: photoPath == null ? const Value.absent() : Value(photoPath),
         note: note == null ? const Value.absent() : Value(note),
       ));
