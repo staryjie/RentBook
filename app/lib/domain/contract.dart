@@ -2,6 +2,10 @@
 ///
 /// 一份租房合同是本 App 的根聚合：价格、固定项、室友、账期都挂在合同下。
 /// 金额以「分」为单位的整数存储，避免浮点误差；UI 层负责格式化。
+library;
+
+import '../../data/app_database.dart' show DepositStatus;
+
 class Contract {
   const Contract({
     required this.id,
@@ -12,6 +16,9 @@ class Contract {
     required this.endDate,
     required this.paymentDay,
     required this.depositCents,
+    this.depositStatus = DepositStatus.held,
+    this.depositReturnedCents,
+    this.depositNote,
     required this.status,
     this.note,
   });
@@ -40,6 +47,15 @@ class Contract {
   /// 押金（分）
   final int depositCents;
 
+  /// 押金状态（M5：none 未收 / held 已收 / partial 部分退还 / returned 全额已退 / disputed 纠纷）
+  final DepositStatus depositStatus;
+
+  /// 已退还押金（分）
+  final int? depositReturnedCents;
+
+  /// 押金备注（扣款说明等）
+  final String? depositNote;
+
   /// 合同状态
   final ContractStatus status;
 
@@ -55,6 +71,11 @@ class Contract {
     DateTime? endDate,
     int? paymentDay,
     int? depositCents,
+    DepositStatus? depositStatus,
+    int? depositReturnedCents,
+    String? depositNote,
+    bool clearDepositReturned = false,
+    bool clearDepositNote = false,
     ContractStatus? status,
     String? note,
   }) =>
@@ -67,6 +88,10 @@ class Contract {
         endDate: endDate ?? this.endDate,
         paymentDay: paymentDay ?? this.paymentDay,
         depositCents: depositCents ?? this.depositCents,
+        depositStatus: depositStatus ?? this.depositStatus,
+        depositReturnedCents:
+            clearDepositReturned ? null : (depositReturnedCents ?? this.depositReturnedCents),
+        depositNote: clearDepositNote ? null : (depositNote ?? this.depositNote),
         status: status ?? this.status,
         note: note ?? this.note,
       );
@@ -101,5 +126,16 @@ extension ContractStatusLabel on ContractStatus {
   String get label => switch (this) {
         ContractStatus.active => '进行中',
         ContractStatus.ended => '已结束',
+      };
+}
+
+/// 押金状态的中文展示名
+extension DepositStatusLabel on DepositStatus {
+  String get label => switch (this) {
+        DepositStatus.none => '未收取',
+        DepositStatus.held => '已收取',
+        DepositStatus.partial => '部分退还',
+        DepositStatus.returned => '全额已退',
+        DepositStatus.disputed => '纠纷中',
       };
 }
