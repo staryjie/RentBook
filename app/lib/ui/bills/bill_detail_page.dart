@@ -4,6 +4,8 @@
 /// 手动调整（弹窗）。状态徽章与列表同源。
 library;
 
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -250,25 +252,53 @@ class _MeterCard extends StatelessWidget {
           for (final m in meters)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 6),
-              child: Row(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    m.kind == MeterKind.water ? '💧 水表' : '⚡ 电表',
-                    style: const TextStyle(fontSize: 14),
+                  Row(
+                    children: [
+                      Text(
+                        m.kind == MeterKind.water ? '💧 水表' : '⚡ 电表',
+                        style: const TextStyle(fontSize: 14),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          '${_fmtReading(m.previousReading)} → ${_fmtReading(m.reading)}',
+                          style: const TextStyle(
+                              fontSize: 14, fontWeight: FontWeight.w500),
+                        ),
+                      ),
+                      Text(
+                        '${_fmtReading(m.reading - m.previousReading)} ${m.kind == MeterKind.water ? 'm³' : 'kWh'}',
+                        style: const TextStyle(
+                            fontSize: 13, color: Color(0xFF8E8E93)),
+                      ),
+                    ],
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      '${_fmtReading(m.previousReading)} → ${_fmtReading(m.reading)}',
-                      style: const TextStyle(
-                          fontSize: 14, fontWeight: FontWeight.w500),
+                  if (m.photoPath != null) ...[
+                    const SizedBox(height: 6),
+                    GestureDetector(
+                      onTap: () => _showPhoto(context, m.photoPath!),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(10),
+                        child: Image.file(
+                          File(m.photoPath!),
+                          height: 132,
+                          width: double.infinity,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, __, ___) => Container(
+                            height: 44,
+                            alignment: Alignment.center,
+                            color: const Color(0xFFF2F2F7),
+                            child: const Text('照片已移动或删除',
+                                style: TextStyle(
+                                    fontSize: 12, color: Color(0xFF8E8E93))),
+                          ),
+                        ),
+                      ),
                     ),
-                  ),
-                  Text(
-                    '${_fmtReading(m.reading - m.previousReading)} ${m.kind == MeterKind.water ? 'm³' : 'kWh'}',
-                    style: const TextStyle(
-                        fontSize: 13, color: Color(0xFF8E8E93)),
-                  ),
+                  ],
                 ],
               ),
             ),
@@ -278,6 +308,22 @@ class _MeterCard extends StatelessWidget {
 
   String _fmtReading(double v) =>
       v == v.roundToDouble() ? v.round().toString() : v.toString();
+
+  /// 全屏查看水印照片
+  void _showPhoto(BuildContext context, String path) {
+    Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => Scaffold(
+        appBar: AppBar(title: const Text('抄表照片')),
+        body: Center(
+          child: InteractiveViewer(
+            maxScale: 4,
+            child: Image.file(File(path), errorBuilder: (_, __, ___) =>
+                const Text('照片已移动或删除')),
+          ),
+        ),
+      ),
+    ));
+  }
 }
 
 /// 已交信息卡

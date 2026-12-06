@@ -271,9 +271,29 @@ class BillingRepository {
     return id;
   }
 
+  /// 为已存在的抄表事件附加照片：写 meter_photos 行并回写 photo_path。
+  ///
+  /// [filePath] 为水印照片的绝对路径；[takenAt] 拍摄时间（相册图无拍摄时间时传录入时间）；
+  /// [watermark] 水印参数快照（JSON），如 {"time":true,"reading":true,"location":false}。
+  Future<void> attachPhoto({
+    required int meterEventId,
+    required String filePath,
+    required DateTime takenAt,
+    String? watermark,
+  }) async {
+    await _db.into(_db.meterPhotos).insert(MeterPhotosCompanion.insert(
+          meterEventId: meterEventId,
+          filePath: filePath,
+          takenAt: takenAt,
+          watermarkJson: Value(watermark),
+        ));
+    await (_db.update(_db.meterEvents)
+          ..where((t) => t.id.equals(meterEventId)))
+        .write(MeterEventsCompanion(photoPath: Value(filePath)));
+  }
+
   /// 重算当期账单（补录/修正入口；无已生成账单时为 no-op）
-  Future<void> recalcCurrentBill(int contractId) async {
-    final period = await currentPeriod(contractId);
+  Future<void> recalcCurrentBill(int contractId) async {    final period = await currentPeriod(contractId);
     if (period == null) return;
     final bill = await (_db.select(_db.bills)
           ..where((t) => t.periodId.equals(period.id)))
