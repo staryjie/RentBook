@@ -101,7 +101,8 @@ bills 月账单
   rent_amount · water_usage · water_amount · elec_usage · elec_amount
   fixed_amount · adjustment_amount? · adjustment_note?
   total · actual_paid? · pay_method? · paid_at? · note?
-  imported (0/1，历史导入的账单不生成提醒) · generated_at
+  proof_path?（转账/打款截图，可选存档） · generated_at
+  （设计稿曾规划 imported 标记列，M7 实现未加：历史导入的账单交租日在过去或已交，天然不进未来提醒计划）
 
 bill_splits 分摊结果（快照，规则变更不影响历史）
   id PK · bill_id FK · roommate_id FK · water_share · elec_share
@@ -131,7 +132,7 @@ app_settings KV 设置（通知开关/时间/提前天数组合等）
 9. **支付凭证**：标记已交时可附加转账/打款截图（可选），存 `payment_proofs`（本机 Documents/proofs/ + iCloud 备份）；账单详情可预览/补传/更换；仅存档备查，不做 OCR 识别。
 10. **通知排程**：每账单最多 5 条（提前 1/3/7 天 + 当天 + 逾期每日上限 30 天，iOS pending 64 条上限内）。深链 payload = `/bills/:id`。
 11. **租期/交租日调整**：改结束日期（续租/缩短）→ 重算未来 `upcoming` 账期与提醒（已付费历史不动）；改 `due_day` → 自下一账期生效（写 history 快照，本期及以前账期不变）。
-12. **历史导入**：CSV 每行先校验（月份格式/金额/状态枚举），映射到 `bills` 插入（`imported=1` 标记，不生成提醒）；同合同同月份已存在账单的行跳过并计数上报；手动补录走同一入口，水电「用量或金额」二选一，金额直接写入、用量按当期单价折算。
+12. **历史导入**：CSV 每行先校验（月份格式/金额/状态枚举），映射到 `bills` 插入；同合同同月份已存在账单的行跳过并计数上报；手动补录走同一入口，水电「用量或金额」二选一，金额直接写入、用量按当期单价折算。**实现差异（M7）**：① 导入写入的历史期次 `generated=true`，账单状态按 CSV「状态」列映射（已交/待交/逾期）；② `bills` 表未加 `imported` 列——提醒不重复的原因是「已交账单天然不进提醒计划」且历史期次交租日在过去（`upcomingBills` 只取未来 60 天），待交/逾期的历史补录会计入提醒（设计取舍：用户补录待交历史账单仍应被催收）；③ 导入命中既有期次时 upsert 该期账单，未命中时新建当月 1 日~月末的历史期次。
 13. **未计费预估**：`upcoming` 账单无金额时，首页/账单列表显示预估：`monthly_rent + Σ(active 固定项) + 近 3 期水电均值`（无历史水电则该项显示「—」，预估退化为固定部分）；统一标注「预估 · 未计费」；预估仅展示、不写入 `bills`、不参与统计与提醒金额。
 14. **固定项生效口径**：`fixed_fees.active` 与 `monthly_amount` 的每次变更写快照；账单计费取「账期起点日 ≤ 生效日」的最新快照——启用/停用/改金额均自下一账期生效，历史账单不回溯；未启用固定项在账单明细显示「未启用」占位行（不计费）。
 
