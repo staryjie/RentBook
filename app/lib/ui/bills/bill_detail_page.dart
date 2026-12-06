@@ -12,6 +12,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/money.dart';
 import '../../core/theme.dart';
+import '../../core/palette.dart';
 import '../../data/app_database.dart';
 import '../../data/billing_repository.dart';
 import '../../providers/providers.dart';
@@ -129,10 +130,10 @@ class _SummaryCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final status = view.displayStatus;
     final (label, bg, fg) = switch (status) {
-      BillDbStatus.paid => ('已交', const Color(0xFFE8F7EE), const Color(0xFF34C759)),
-      BillDbStatus.pending => ('待交', const Color(0xFFFFF4E5), const Color(0xFFFF9500)),
-      BillDbStatus.overdue => ('逾期', const Color(0xFFFFEAEA), const Color(0xFFFF3B30)),
-      BillDbStatus.upcoming => ('未开始', const Color(0xFFF2F2F7), const Color(0xFF8E8E93)),
+      BillDbStatus.paid => ('已交', appPalette(context, PaletteSlot.badgeGreenBg), const Color(0xFF34C759)),
+      BillDbStatus.pending => ('待交', appPalette(context, PaletteSlot.badgeOrangeBg), const Color(0xFFFF9500)),
+      BillDbStatus.overdue => ('逾期', appPalette(context, PaletteSlot.badgeRedBg), const Color(0xFFFF3B30)),
+      BillDbStatus.upcoming => ('未开始', appPalette(context, PaletteSlot.chipBg), appPalette(context, PaletteSlot.textSecondary)),
     };
     return Container(
       width: double.infinity,
@@ -205,12 +206,13 @@ class _DetailCard extends StatelessWidget {
     return _SectionCard(
       title: '费用明细',
       children: [
-        _kv('基本房租', formatCents(b.rentCents)),
-        if (b.waterCents > 0) _kv('水费', formatCents(b.waterCents)),
-        if (b.elecCents > 0) _kv('电费', formatCents(b.elecCents)),
-        if (b.fixedCents > 0) _kv('固定费用', formatCents(b.fixedCents)),
+        _kv(context, '基本房租', formatCents(b.rentCents)),
+        if (b.waterCents > 0) _kv(context, '水费', formatCents(b.waterCents)),
+        if (b.elecCents > 0) _kv(context, '电费', formatCents(b.elecCents)),
+        if (b.fixedCents > 0) _kv(context, '固定费用', formatCents(b.fixedCents)),
         if (b.adjustCents != 0)
           _kv(
+            context,
             '手动调整',
             formatCents(b.adjustCents),
             valueColor: b.adjustCents < 0
@@ -218,12 +220,12 @@ class _DetailCard extends StatelessWidget {
                 : const Color(0xFFFF9500),
           ),
         const Divider(height: 18),
-        _kv('合计', formatCents(b.totalCents), bold: true),
+        _kv(context, '合计', formatCents(b.totalCents), bold: true),
       ],
     );
   }
 
-  Widget _kv(String k, String v, {bool bold = false, Color? valueColor}) => Padding(
+  Widget _kv(BuildContext context, String k, String v, {bool bold = false, Color? valueColor}) => Padding(
         padding: const EdgeInsets.symmetric(vertical: 5),
         child: Row(
           children: [
@@ -231,7 +233,7 @@ class _DetailCard extends StatelessWidget {
               child: Text(k,
                   style: TextStyle(
                     fontSize: 14,
-                    color: const Color(0xFF3C3C43),
+                    color: appPalette(context, PaletteSlot.chipText),
                     fontWeight: bold ? FontWeight.w600 : FontWeight.w400,
                   )),
             ),
@@ -240,7 +242,7 @@ class _DetailCard extends StatelessWidget {
               style: TextStyle(
                 fontSize: bold ? 16 : 14,
                 fontWeight: bold ? FontWeight.w700 : FontWeight.w500,
-                color: valueColor ?? const Color(0xFF1C1C1E),
+                color: valueColor ?? appPalette(context, PaletteSlot.textPrimary),
               ),
             ),
           ],
@@ -309,7 +311,7 @@ class _MeterCard extends StatelessWidget {
                           errorBuilder: (_, __, ___) => Container(
                             height: 44,
                             alignment: Alignment.center,
-                            color: const Color(0xFFF2F2F7),
+                            color: appPalette(context, PaletteSlot.chipBg),
                             child: const Text('照片已移动或删除',
                                 style: TextStyle(
                                     fontSize: 12, color: Color(0xFF8E8E93))),
@@ -400,9 +402,9 @@ class _SectionCard extends StatelessWidget {
       width: double.infinity,
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: appPalette(context, PaletteSlot.card),
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0xFFE5E5EA)),
+        border: Border.all(color: appPalette(context, PaletteSlot.border)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -465,7 +467,7 @@ class _PaySheetState extends ConsumerState<_PaySheet> {
                     decoration: BoxDecoration(
                       color: _method == m
                           ? RentBookColors.primary.withOpacity(0.12)
-                          : const Color(0xFFF2F2F7),
+                          : appPalette(context, PaletteSlot.chipBg),
                       borderRadius: BorderRadius.circular(999),
                       border: Border.all(
                         color: _method == m
@@ -481,7 +483,7 @@ class _PaySheetState extends ConsumerState<_PaySheet> {
                             _method == m ? FontWeight.w600 : FontWeight.w400,
                         color: _method == m
                             ? RentBookColors.primary
-                            : const Color(0xFF3C3C43),
+                            : appPalette(context, PaletteSlot.chipText),
                       ),
                     ),
                   ),
@@ -613,7 +615,7 @@ class _AdjustSheetState extends ConsumerState<_AdjustSheet> {
         decoration: BoxDecoration(
           color: on
               ? RentBookColors.primary.withOpacity(0.12)
-              : const Color(0xFFF2F2F7),
+              : appPalette(context, PaletteSlot.chipBg),
           borderRadius: BorderRadius.circular(10),
           border: Border.all(
               color: on ? RentBookColors.primary : Colors.transparent),
@@ -623,7 +625,7 @@ class _AdjustSheetState extends ConsumerState<_AdjustSheet> {
           style: TextStyle(
             fontSize: 14,
             fontWeight: on ? FontWeight.w600 : FontWeight.w400,
-            color: on ? RentBookColors.primary : const Color(0xFF3C3C43),
+            color: on ? RentBookColors.primary : appPalette(context, PaletteSlot.chipText),
           ),
         ),
       );

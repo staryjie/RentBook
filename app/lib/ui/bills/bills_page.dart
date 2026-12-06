@@ -10,6 +10,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/money.dart';
 import '../../core/theme.dart';
+import '../../core/palette.dart';
 import '../../data/app_database.dart';
 import '../../data/billing_repository.dart';
 import '../../providers/providers.dart';
@@ -110,7 +111,7 @@ class _FilterChip extends StatelessWidget {
         height: 36,
         alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: selected ? RentBookColors.primary : const Color(0xFFF2F2F7),
+          color: selected ? RentBookColors.primary : appPalette(context, PaletteSlot.chipBg),
           borderRadius: BorderRadius.circular(10),
         ),
         child: Text(
@@ -118,7 +119,7 @@ class _FilterChip extends StatelessWidget {
           style: TextStyle(
             fontSize: 13,
             fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-            color: selected ? Colors.white : const Color(0xFF3C3C43),
+            color: selected ? Colors.white : appPalette(context, PaletteSlot.chipText),
           ),
         ),
       ),
@@ -156,15 +157,15 @@ class _BillCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final status = view.displayStatus;
-    final meta = _statusMeta(status);
+    final meta = _statusMeta(context, status);
     return GestureDetector(
       onTap: () => context.push('/bills/${view.bill.id}'),
       child: Container(
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
-          color: Colors.white,
+          color: appPalette(context, PaletteSlot.card),
           borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: const Color(0xFFE5E5EA)),
+          border: Border.all(color: appPalette(context, PaletteSlot.border)),
         ),
         child: Row(
           children: [
@@ -236,26 +237,26 @@ class _BillCard extends StatelessWidget {
   }
 
   /// 状态徽章（文案 / 底色 / 字色）
-  (String, Color, Color) _statusMeta(BillDbStatus status) => switch (status) {
+  (String, Color, Color) _statusMeta(BuildContext context, BillDbStatus status) => switch (status) {
         BillDbStatus.paid => (
           '已交',
-          const Color(0xFFE8F7EE),
+          appPalette(context, PaletteSlot.badgeGreenBg),
           const Color(0xFF34C759),
         ),
         BillDbStatus.pending => (
           '待交',
-          const Color(0xFFFFF4E5),
+          appPalette(context, PaletteSlot.badgeOrangeBg),
           const Color(0xFFFF9500),
         ),
         BillDbStatus.overdue => (
           '逾期',
-          const Color(0xFFFFEAEA),
+          appPalette(context, PaletteSlot.badgeRedBg),
           const Color(0xFFFF3B30),
         ),
         BillDbStatus.upcoming => (
           '未开始',
-          const Color(0xFFF2F2F7),
-          const Color(0xFF8E8E93),
+          appPalette(context, PaletteSlot.chipBg),
+          appPalette(context, PaletteSlot.textSecondary),
         ),
       };
 }

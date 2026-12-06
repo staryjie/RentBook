@@ -63,10 +63,14 @@ class RentBookApp extends ConsumerWidget {
     NotificationService.onTapHandler = (payload) {
       router.go(payload);
     };
+    // M10：themeMode 持久化（SharedPreferences key: theme_mode，
+    // system/light/dark；默认跟随系统）
+    final themeMode = ref.watch(themeModeProvider);
     return MaterialApp.router(
       title: 'RentBook',
       theme: buildLightTheme(),
       darkTheme: buildDarkTheme(),
+      themeMode: themeMode,
       routerConfig: router,
       debugShowCheckedModeBanner: false,
     );

@@ -18,6 +18,7 @@ import 'package:path_provider/path_provider.dart';
 import '../../core/money.dart';
 import '../../core/photo_watermark_service.dart';
 import '../../core/theme.dart';
+import '../../core/palette.dart';
 import '../../data/app_database.dart';
 import '../../data/billing_repository.dart';
 import '../../providers/providers.dart';
@@ -375,12 +376,12 @@ class _MeterInputCard extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: appPalette(context, PaletteSlot.card),
         borderRadius: BorderRadius.circular(14),
         border: Border.all(
             color: correcting
                 ? const Color(0xFFFFCC00)
-                : const Color(0xFFE5E5EA)),
+                : appPalette(context, PaletteSlot.border)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -407,12 +408,12 @@ class _MeterInputCard extends StatelessWidget {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
               decoration: BoxDecoration(
-                color: const Color(0xFFFFF8E1),
+                color: const Color(0xFF3A2F0E),
                 borderRadius: BorderRadius.circular(6),
               ),
               child: const Text(
                 '当期已录入，本次保存将替换读数（基线不变）',
-                style: TextStyle(fontSize: 11, color: Color(0xFFB8860B)),
+                style: TextStyle(fontSize: 11, color: Color(0xFFFFD666)),
               ),
             ),
           ],
@@ -576,7 +577,7 @@ class _PreviewCard extends StatelessWidget {
       width: double.infinity,
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: const Color(0xFFF2F6FF),
+        color: appPalette(context, PaletteSlot.inputTint),
         borderRadius: BorderRadius.circular(14),
       ),
       child: Column(

@@ -10,6 +10,8 @@ import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/notification_service.dart';
+import '../../core/palette.dart';
+import '../../core/theme.dart';
 import '../../data/billing_repository.dart';
 import '../../data/reminder_repository.dart';
 import '../../providers/providers.dart';
@@ -237,9 +239,14 @@ class _MePageState extends ConsumerState<MePage> {
                       _enabled
                           ? '提前 7/3/1 天 · 当天 · 逾期第 1 天 · 已排 $_planCount 条'
                           : '已关闭',
-                      style: const TextStyle(fontSize: 12, color: Color(0xFF8E8E93)),
+                      style: TextStyle(
+                          fontSize: 12,
+                          color: appPalette(context, PaletteSlot.textSecondary)),
                     ),
                     value: _enabled,
+                    // iOS 风格：选中轨道用主题绿色，白色滑块
+                    activeColor: Colors.white,
+                    activeTrackColor: RentBookColors.green,
                     onChanged: _toggle,
                   ),
                   _Tile(
@@ -272,6 +279,11 @@ class _MePageState extends ConsumerState<MePage> {
                 const _Group(title: '其他', tiles: [
                   _Tile(icon: '📄', label: '合同附件', note: '图片 / PDF 存档'),
                   _Tile(icon: 'ℹ️', label: '关于 RentBook', note: 'v1.0.0 · MIT'),
+                ]),
+                _Group(title: '外观', tiles: [
+                  _ThemeTile(mode: ref.watch(themeModeProvider), onChanged: (m) {
+                    ref.read(themeModeProvider.notifier).set(m);
+                  }),
                 ]),
               ],
             ),
@@ -323,4 +335,48 @@ class _Tile extends StatelessWidget {
         trailing: const Icon(Icons.chevron_right, color: Color(0xFFC7C7CC)),
         onTap: onTap,
       );
+}
+
+/// M10 外观选择 tile：跟随系统 / 浅色 / 深色 三分段
+class _ThemeTile extends StatelessWidget {
+  const _ThemeTile({required this.mode, required this.onChanged});
+
+  final ThemeMode mode;
+  final ValueChanged<ThemeMode> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final secondary = Theme.of(context).brightness == Brightness.dark
+        ? const Color(0xFF98989F)
+        : appPalette(context, PaletteSlot.textSecondary);
+    return ListTile(
+      leading: const Text('🌓', style: TextStyle(fontSize: 22)),
+      title: const Text('外观', style: TextStyle(fontSize: 15)),
+      subtitle: Text(
+        switch (mode) {
+          ThemeMode.system => '跟随系统',
+          ThemeMode.light => '浅色',
+          ThemeMode.dark => '深色',
+        },
+        style: TextStyle(fontSize: 12, color: secondary),
+      ),
+      trailing: SizedBox(
+        width: 190,
+        child: SegmentedButton<ThemeMode>(
+          segments: const [
+            ButtonSegment(value: ThemeMode.system, icon: Icon(Icons.auto_awesome, size: 16), label: Text('系统', style: TextStyle(fontSize: 12))),
+            ButtonSegment(value: ThemeMode.light, icon: Icon(Icons.light_mode, size: 16), label: Text('浅色', style: TextStyle(fontSize: 12))),
+            ButtonSegment(value: ThemeMode.dark, icon: Icon(Icons.dark_mode, size: 16), label: Text('深色', style: TextStyle(fontSize: 12))),
+          ],
+          selected: {mode},
+          onSelectionChanged: (s) => onChanged(s.first),
+          showSelectedIcon: false,
+          style: ButtonStyle(
+            visualDensity: VisualDensity.compact,
+            textStyle: WidgetStateProperty.all(const TextStyle(fontSize: 12)),
+          ),
+        ),
+      ),
+    );
+  }
 }
