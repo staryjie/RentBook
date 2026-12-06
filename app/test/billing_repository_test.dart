@@ -149,6 +149,8 @@ void main() {
   test('同日两条抄表 → latestMeter 取最新一条，不抛 Too many elements', () async {
     // 回归：latestMeter 原用 getSingleOrNull，同日多条抄表抛 StateError
     // （真机冒烟：今日补录两条水表 → 录读数页直接报「Bad state: Too many elements」）
+    // 注：修正语义上线后 recordMeterEvent 同账期会替换而非追加，
+    // 这里直接插两行以保留 latestMeter 多行健壮性回归。
     final id = await seedContract();
     await repo.recordMeterEvent(
       contractId: id,
@@ -156,12 +158,13 @@ void main() {
       reading: 1086.4,
       previousReading: 1075.6,
     );
-    await repo.recordMeterEvent(
-      contractId: id,
-      kind: MeterKind.water,
-      reading: 1097.0,
-      previousReading: 1086.4,
-    );
+    await db.into(db.meterEvents).insert(MeterEventsCompanion.insert(
+          contractId: id,
+          kind: MeterKind.water,
+          reading: 1097.0,
+          previousReading: 1086.4,
+          readingDate: DateTime.now(),
+        ));
     final latest = await repo.latestMeter(id, MeterKind.water);
     expect(latest, isNotNull);
     expect(latest!.reading, 1097.0); // 取 readingDate 倒序第一条
@@ -172,6 +175,129 @@ void main() {
       reading: 1100.0,
       previousReading: 1097.0,
     );
+  });
+
+  test('同账期修正读数 → 替换而非追加（基线不变，旧值不参与计费）', () async {
+    // 回归（用户报告）：修正读数时新旧读数一起算——此前修正会追加新行，
+    // 计费口径取「最近一条的 previousReading + 本期 reading」，误录的旧值
+    // （如电表 45）仍作为基线参与计费。修复后：同账期同表型再次录入 = UPDATE。
+    final id = await seedContract();
+    await repo.ensurePeriods(id, lookAheadDays: 0);
+    final period = await repo.currentPeriod(id);
+    final billId = await repo.generateBill(period!.id);
+
+    // 首录：1075.6 → 1086.4 = 10.8 m³ × 5.5 = 59.4 元
+    await repo.recordMeterEvent(
+      contractId: id,
+      kind: MeterKind.water,
+      reading: 1086.4,
+      previousReading: 1075.6,
+    );
+
+    // 修正：改为 1090.0（previousReading 参数在替换路径被忽略，基线不变）
+    await repo.recordMeterEvent(
+      contractId: id,
+      kind: MeterKind.water,
+      reading: 1090.0,
+      previousReading: 1086.4,
+    );
+
+    // 只有一行：替换而非追加
+    final rows = await (db.select(db.meterEvents)
+          ..where((t) =>
+              t.contractId.equals(id) & t.kind.equalsValue(MeterKind.water)))
+        .get();
+    expect(rows.length, 1, reason: '同账期修正应替换原行而不是追加');
+    expect(rows.single.reading, 1090.0);
+    expect(rows.single.previousReading, 1075.6, reason: '基线保持首录时的上期末读数');
+
+    // 账单重算：1090 − 1075.6 = 14.4 m³ × 5.5 = 79.2 元（旧值 1086.4 不参与）
+    final bill = await (db.select(db.bills)..where((t) => t.id.equals(billId)))
+        .getSingle();
+    expect(bill.waterCents, 7920);
+
+    // 录读数页「修正模式」判定：当期已录入 → 返回该行
+    final inPeriod = await repo.meterInCurrentPeriod(id, MeterKind.water);
+    expect(inPeriod, isNotNull);
+    expect(inPeriod!.reading, 1090.0);
+  });
+
+  test('修正读数低于基线被拒绝', () async {
+    final id = await seedContract();
+    await repo.ensurePeriods(id, lookAheadDays: 0);
+    await repo.recordMeterEvent(
+      contractId: id,
+      kind: MeterKind.water,
+      reading: 1086.4,
+      previousReading: 1075.6,
+    );
+    expect(
+      () => repo.recordMeterEvent(
+        contractId: id,
+        kind: MeterKind.water,
+        reading: 1000, // < 基线 1075.6
+        previousReading: 1086.4,
+      ),
+      throwsArgumentError,
+    );
+  });
+
+  test('期次缺失时录读数 → 自动补生成期次并出账（真机回归 bug）', () async {
+    // 回归（真机 2026-12-06）：期次生成此前只挂在启动 bootstrap 与「我的」页
+    // 手动入口——新建合同后立刻录读数，billing_periods 为空，
+    // currentPeriod=null → recalcCurrentBill 静默返回，账单永远不出。
+    final id = await seedContract();
+    // 关键：不调用 ensurePeriods，模拟「新建合同后直接录读数」
+    expect(await repo.currentPeriod(id), isNull);
+
+    await repo.recordMeterEvent(
+      contractId: id,
+      kind: MeterKind.water,
+      reading: 1086.4,
+      previousReading: 1075.6,
+    );
+
+    // 期次已自动补生成
+    final periods = await (db.select(db.billingPeriods)
+          ..where((t) => t.contractId.equals(id)))
+        .get();
+    expect(periods, isNotEmpty, reason: '录读数应兜底生成账期');
+
+    // 账单已出：10.8 m³ × 5.5 = 59.4 元 + 房租
+    final bills = await (db.select(db.bills)
+          ..where((t) => t.contractId.equals(id)))
+        .get();
+    expect(bills, hasLength(1));
+    expect(bills.single.waterCents, 5940);
+    expect(bills.single.status, BillDbStatus.pending);
+  });
+
+  test('跨天修正（昨天录错今天改）→ 同账期内替换', () async {
+    final id = await seedContract();
+    await repo.ensurePeriods(id, lookAheadDays: 0);
+    final period = await repo.currentPeriod(id);
+    final yesterday = period!.periodStart.add(const Duration(days: 1));
+    await repo.recordMeterEvent(
+      contractId: id,
+      kind: MeterKind.water,
+      reading: 1086.4,
+      previousReading: 1075.6,
+      readingDate: yesterday,
+    );
+    // 今天修正（readingDate 缺省 = 今天），两天都在同一账期内
+    await repo.recordMeterEvent(
+      contractId: id,
+      kind: MeterKind.water,
+      reading: 1088.0,
+      previousReading: 1086.4,
+    );
+    final rows = await (db.select(db.meterEvents)
+          ..where((t) =>
+              t.contractId.equals(id) & t.kind.equalsValue(MeterKind.water)))
+        .get();
+    expect(rows.length, 1, reason: '跨天但同账期，仍应替换而不是追加');
+    expect(rows.single.reading, 1088.0);
+    expect(rows.single.previousReading, 1075.6);
   });
 
   test('固定项计入账单（active 且已生效）', () async {
