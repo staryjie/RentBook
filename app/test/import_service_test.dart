@@ -335,6 +335,45 @@ void main() {
             .get();
         expect(events.length, 1, reason: '重复写入被跳过，读数不重复');
       });
+
+      test('M9 金额回填：有基线月份按用量×单价回填 bills 水电金额', () async {
+        final id = await seedContract();
+        await svc.writeImport(id, [
+          ImportRow(month: DateTime(2026, 6), rentCents: 260000,
+              waterMeterReading: 1000, elecMeterReading: 4000),
+          ImportRow(month: DateTime(2026, 7), rentCents: 260000,
+              waterMeterReading: 1010, elecMeterReading: 4100),
+        ]);
+        final bills = await (db.select(db.bills)
+              ..where((t) => t.contractId.equals(id)))
+            .get();
+        expect(bills.length, 2);
+        // 六月首期无基线 → 不回填（water/elec = 0）
+        final june = bills.firstWhere((b) => b.waterCents == 0 && b.elecCents == 0);
+        expect(june.rentCents, 260000);
+        // 七月有基线 → 回填 (1010−1000)×5.5=55 元、(4100−4000)×1.2=120 元
+        final july = bills.firstWhere((b) => b.id != june.id);
+        expect(july.waterCents, 5500, reason: '10 m³ × 5.5 元');
+        expect(july.elecCents, 12000, reason: '100 kWh × 1.2 元');
+        expect(july.totalCents, 260000 + 5500 + 12000,
+            reason: '回填金额计入总额（CSV 无金额列时 total 同步补齐）');
+      });
+
+      test('M9 金额回填：CSV 已带金额列时以 CSV 为准（读数只进 meter_events）', () async {
+        final id = await seedContract();
+        await svc.writeImport(id, [
+          ImportRow(month: DateTime(2026, 6), rentCents: 260000,
+              waterMeterReading: 1000, elecMeterReading: 4000),
+          ImportRow(month: DateTime(2026, 7), rentCents: 260000,
+              waterMeterReading: 1010, elecMeterReading: 4100,
+              waterCents: 6050, elecCents: 13000), // 用户手填金额与推算不同
+        ]);
+        final bills = await (db.select(db.bills)
+              ..where((t) => t.contractId.equals(id)))
+            .get();
+        final july = bills.firstWhere((b) => b.waterCents == 6050);
+        expect(july.elecCents, 13000, reason: '金额列优先于读数推算');
+      });
     });
   });
 
