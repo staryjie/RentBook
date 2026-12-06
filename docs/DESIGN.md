@@ -207,3 +207,10 @@ app_settings KV 设置（通知开关/时间/提前天数组合等）
   | 语义色沿用 iOS 默认：water `#00C7BE` · elec/orange `#FF9500` · fixed/purple `#AF52DE` · green `#34C759` · red `#FF3B30`
 - **Flutter 落地**：`ColorScheme.fromSeed(seedColor: Color(0xFF2F6FE8))` + 深色模式同 seed；图标在 M1 工程骨架时按 apple_icons 生成全套尺寸（20/29/…/1024，含暗黑模式与 tint 变体可后补）。
 - **深色模式实现（M10，2026-12-06 真机验证通过）**：`lib/core/palette.dart` 定义 14 个语义色槽位（PaletteSlot：scaffold/card/subgroup/textPrimary/textSecondary/textTertiary/border/chipBg/chipText/inputTint/badgeGreenBg/badgeOrangeBg/badgeRedBg/badgeGreyBg），`appPalette(context, slot)` 按当前 Brightness 取浅/暗双套值；暗色=纯黑底 + `#1C1C1E` 卡 + `#2C2C2E` chip + 深底徽章。`themeModeProvider`（SP key `theme_mode`）持久化 系统/浅色/深色 三选，我的页外观分组 SegmentedButton 切换。页面代码禁止硬编码浅色系（批量替换 7 文件完成；hero 渐变上的白字、修正黄条/错误条等深色专项单独调色）。
+
+## 9. UI 原型对齐（2026-12-06，feature/ui-prototype-align）
+
+- 以 `prototype/rent_app_prototype.html`（1158 行）为基准，逐页对齐 Flutter 实现的 10 个界面：首页（hero 卡 + due-strip 三行 + 本月水电预估 + 待办卡 + 最近账单横滚）、账单列表（筛选 + 状态徽章 + 归档）、账单详情（合计卡居中 + 明细行用量×单价 + 固定项 + 支付凭证 + 分摊空态/明细）、录读数（notice 条 + 双表卡实时计费 + 异常提示 + 本单预览）、统计（4 统计卡 + 堆叠柱 + 折线 + donut 饼图 + 异常标记）、我的（4 组卡）、合同详情（右上「编辑」入口）、合同编辑（4 步分区表单）、室友分摊、提醒设置。
+- 新增路由 `/contracts/:id/edit` → `ContractEditPage(contractId:)`（置于 `/contracts/new` 与 `/contracts/:id` 之间），编辑模式从 DB 回填合同字段与 `repo.currentUnitPrice`；保存走 `db.updateContract` + `changePrice(effectiveFrom: nextPeriodStart(id))`，历史账单不回溯。
+- `BillingRepository` 补充 3 个查询方法：`meterBefore(contractId, kind, beforeId)`（首页异常检测）、`updateProofPath(billId, path)`（支付凭证图）、`billSplitLines(billId)`（分摊明细 join 室友名，`SplitLineView`）。
+- 验证：`flutter analyze` No issues；`flutter test` 132 项全通过；`flutter build apk --release` 成功（28.5MB）；真机 `com.staryjie.rentbook`（1200×2670）逐页截图比对通过，截图存 `prototype/device-*.png`（6 张）。

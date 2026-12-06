@@ -1,7 +1,9 @@
-/// 首页 Dashboard —— 当前合同卡 + 交租倒计时 + 本月水电速览（M3 接真实预估）
+/// 首页 Dashboard —— 对齐原型 s-home 完整结构
 ///
-/// 对应原型 s-home：hero 合同卡（租期/月租/交租日）、due-strip 倒计时条、
-/// 本月水电速览（读数未录时显示近 3 期均值预估）、待办卡。
+/// 原型结构：nav(RentBook + ＋录读数) → hero 合同卡（h1 当前合同·标题 /
+/// h2 大字月租 / h3 交租日·押金行 / due-strip 三行倒计时：距离X月账单·还有N天·
+/// 预估约¥x）→ 本月水电卡（账期副标题 + 水电两格 + 预估合计行 + 小字说明）→
+/// 待办卡（📝 录入本期读数 + 异常提示）→ 补录引导卡（📥）→ 最近账单卡（横向 4 格）。
 library;
 
 import 'package:flutter/material.dart';
@@ -11,6 +13,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/money.dart';
 import '../../core/theme.dart';
 import '../../core/palette.dart';
+import '../../data/app_database.dart';
 import '../../data/billing_repository.dart';
 import '../../domain/billing_engine.dart';
 import '../../domain/contract.dart';
@@ -23,8 +26,36 @@ class HomePage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final contracts = ref.watch(contractsProvider);
+    final bills = ref.watch(billsProvider(null));
     return Scaffold(
-      appBar: AppBar(title: const Text('RentBook')),
+      appBar: AppBar(
+        title: const Text('RentBook'),
+        actions: [
+          // 原型 nav 右上「＋ 录读数」：有进行中合同才显示
+          bills.maybeWhen(
+            data: (list) => list.any((b) =>
+                b.displayStatus == BillDbStatus.pending ||
+                b.displayStatus == BillDbStatus.overdue),
+            orElse: () => false,
+          )
+              ? Padding(
+                  padding: const EdgeInsets.only(right: 4),
+                  child: TextButton(
+                    onPressed: () {
+                      final list = bills.asData!.value;
+                      final bill = list.firstWhere(
+                        (b) =>
+                            b.displayStatus == BillDbStatus.pending ||
+                            b.displayStatus == BillDbStatus.overdue,
+                      );
+                      context.push('/bills/meter/${bill.bill.contractId}');
+                    },
+                    child: const Text('＋ 录读数'),
+                  ),
+                )
+              : const SizedBox.shrink(),
+        ],
+      ),
       body: contracts.when(
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (e, _) => Center(child: Text('加载失败：$e')),
@@ -40,6 +71,13 @@ class HomePage extends ConsumerWidget {
               for (final c in active) ...[
                 _HeroCard(contract: c),
                 _UtilityOverviewCard(contractId: c.id!),
+                _TodoCard(contractId: c.id!),
+                if (bills.maybeWhen(
+                  data: (list) => list.length < 3,
+                  orElse: () => false,
+                ))
+                  const _ImportGuideCard(),
+                _RecentBillsCard(bills: bills.asData?.value ?? const []),
               ],
             ],
           );
@@ -65,8 +103,10 @@ class _EmptyHome extends StatelessWidget {
             const Text('还没有合同',
                 style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
             const SizedBox(height: 6),
-            const Text('创建第一份合同，开始记录房租水电',
-                style: TextStyle(fontSize: 13, color: Color(0xFF8E8E93))),
+            Text('创建第一份合同，开始记录房租水电',
+                style: TextStyle(
+                    fontSize: 13,
+                    color: appPalette(context, PaletteSlot.textSecondary))),
             const SizedBox(height: 20),
             FilledButton(onPressed: onCreate, child: const Text('＋ 创建合同')),
           ],
@@ -74,9 +114,57 @@ class _EmptyHome extends StatelessWidget {
       );
 }
 
-/// hero 合同卡：渐变蓝底 + 交租倒计时条（原型 due-strip 三栏结构）
-///
-/// M2：右栏接真实账期数据——已生成账单显示应付金额，未计费显示「约 ¥x · 预估」。
+/// 通用白卡容器（原型 .card：14 圆角 + 15px padding）
+class _Card extends StatelessWidget {
+  const _Card({required this.child, this.onTap});
+
+  final Widget child;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        margin: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+        padding: const EdgeInsets.all(15),
+        decoration: BoxDecoration(
+          color: appPalette(context, PaletteSlot.card),
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: child,
+      );
+}
+
+/// 卡片标题（原型 h3：15px 加粗 + 可选 sub 小字）
+class _CardTitle extends StatelessWidget {
+  const _CardTitle(this.text, {this.sub});
+
+  final String text;
+  final String? sub;
+
+  @override
+  Widget build(BuildContext context) {
+    final ink2 = appPalette(context, PaletteSlot.textSecondary);
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        Text(text,
+            style:
+                const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+        if (sub != null) ...[
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(sub!,
+                style: TextStyle(fontSize: 11, color: ink2),
+                overflow: TextOverflow.ellipsis,
+                maxLines: 1),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+/// hero 合同卡（原型 .hero）：h1 当前合同·标题 / h2 大字月租 / h3 押金行 /
+/// due-strip 三行倒计时（无右侧金额列，金额合并进第三行文案）。
 class _HeroCard extends ConsumerWidget {
   const _HeroCard({required this.contract});
 
@@ -95,141 +183,181 @@ class _HeroCard extends ConsumerWidget {
       onTap: () => GoRouter.of(context).go('/contracts/${contract.id}'),
       borderRadius: BorderRadius.circular(18),
       child: Container(
-      margin: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-      padding: const EdgeInsets.all(18),
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [RentBookColors.primaryLight, RentBookColors.primary],
+        margin: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+        padding: const EdgeInsets.all(18),
+        decoration: BoxDecoration(
+          gradient: const LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [RentBookColors.primaryLight, RentBookColors.primary],
+          ),
+          borderRadius: BorderRadius.circular(18),
         ),
-        borderRadius: BorderRadius.circular(18),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              const Text('🏠', style: TextStyle(fontSize: 26)),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  contract.title,
-                  style: const TextStyle(
-                    fontSize: 17,
-                    fontWeight: FontWeight.w700,
-                    color: Colors.white,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // h1 当前合同 · 标题 + 剩余天数徽标
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '当前合同 · ${contract.title}',
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.white.withOpacity(0.92),
+                    ),
+                    overflow: TextOverflow.ellipsis,
                   ),
                 ),
-              ),
-              Text(
-                leftDays > 0 ? '剩 $leftDays 天' : '已到期',
-                style: TextStyle(
-                  fontSize: 12,
-                  color: Colors.white.withOpacity(0.8),
+                Text(
+                  leftDays > 0 ? '剩 $leftDays 天' : '已到期',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: Colors.white.withOpacity(0.8),
+                  ),
                 ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Text(
-            '月租 ${formatCents(contract.monthlyRentCents)} · '
-            '交租日每月 ${contract.paymentDay} 号',
-            style: TextStyle(
-              fontSize: 13,
-              color: Colors.white.withOpacity(0.9),
+              ],
             ),
-          ),
-          const SizedBox(height: 14),
-          // 交租倒计时条：图标 + 两行文案 + 右侧账单状态（原型定稿三栏结构）
-          FutureBuilder<BillView?>(
-            future: _dueBillOfCurrentPeriod(repo),
-            builder: (context, snap) {
-              final billView = snap.data;
-              final billed = billView != null; // 账期已生成账单 = 已计费
-              final estimateFuture =
-                  billed ? Future<EstimateResult?>.value() : repo.estimateCurrent(contract.id!);
-              return FutureBuilder<EstimateResult?>(
-                future: estimateFuture,
-                builder: (context, est) {
-                  final estimate = est.data;
-                  final right = billed
-                      ? formatCents(billView.bill.totalCents)
-                      : (estimate == null
-                          ? '—'
-                          : '约 ${formatCents(estimate.totalCents)}');
-                  return Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withOpacity(0.16),
-                      borderRadius: BorderRadius.circular(14),
+            const SizedBox(height: 8),
+            // h2 大字月租
+            RichText(
+              text: TextSpan(
+                children: [
+                  TextSpan(
+                    text: formatCents(contract.monthlyRentCents),
+                    style: const TextStyle(
+                      fontSize: 30,
+                      fontWeight: FontWeight.w800,
+                      color: Colors.white,
+                      height: 1.1,
                     ),
-                    child: Row(
-                      children: [
-                        Container(
-                          width: 44,
-                          height: 44,
-                          decoration: BoxDecoration(
-                            color: Colors.white.withOpacity(0.25),
-                            shape: BoxShape.circle,
-                          ),
-                          alignment: Alignment.center,
-                          child: const Text('⏰', style: TextStyle(fontSize: 20)),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                '距离下次交租 · ${nextPay.month}月账单',
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  color: Colors.white.withOpacity(0.85),
-                                ),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                days == 0 ? '今天到期' : '还有 $days 天',
-                                style: const TextStyle(
-                                  fontSize: 19,
-                                  fontWeight: FontWeight.w800,
-                                  color: Colors.white,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          children: [
-                            Text(
-                              billed ? '本期账单' : '预估 · 未计费',
-                              style: TextStyle(
-                                fontSize: 11,
-                                color: Colors.white.withOpacity(0.75),
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              right,
-                              style: const TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w700,
-                                color: Colors.white,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
+                  ),
+                  TextSpan(
+                    text: ' /月',
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: Colors.white.withOpacity(0.8),
                     ),
-                  );
-                },
-              );
-            },
-          ),
-        ],
-      ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 6),
+            // h3 交租日 · 押金行
+            Text(
+              '每月 ${contract.paymentDay} 日交租 · 押金 ${formatCents(contract.depositCents)}',
+              style: TextStyle(
+                fontSize: 13,
+                color: Colors.white.withOpacity(0.9),
+              ),
+            ),
+            const SizedBox(height: 14),
+            // due-strip：三行倒计时（原型：无右侧金额列，预估额并入第三行文案）
+            FutureBuilder<BillView?>(
+              future: _dueBillOfCurrentPeriod(repo),
+              builder: (context, snap) {
+                final billView = snap.data;
+                final billed = billView != null;
+                final estimateFuture = billed
+                    ? Future<EstimateResult?>.value()
+                    : repo.estimateCurrent(contract.id!);
+                return FutureBuilder<EstimateResult?>(
+                  future: estimateFuture,
+                  builder: (context, est) {
+                    final estimate = est.data;
+                    final String t3;
+                    if (billed) {
+                      t3 = '本期应付 ${formatCents(billView.bill.totalCents)}';
+                    } else if (estimate != null && estimate.hasUtilityEstimate) {
+                      t3 = '预估约 ${formatCents(estimate.totalCents)}'
+                          '（根据历史水电读数计算）';
+                    } else {
+                      t3 = '预估约 ${formatCents(estimate?.totalCents ?? contract.monthlyRentCents)}'
+                          ' · 水电未录';
+                    }
+                    return Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withOpacity(0.16),
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 44,
+                            height: 44,
+                            decoration: BoxDecoration(
+                              color: Colors.white.withOpacity(0.25),
+                              shape: BoxShape.circle,
+                            ),
+                            alignment: Alignment.center,
+                            child:
+                                const Text('⏰', style: TextStyle(fontSize: 20)),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '距离 ${nextPay.month}月账单',
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    color: Colors.white.withOpacity(0.85),
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                RichText(
+                                  text: TextSpan(
+                                    children: [
+                                      TextSpan(
+                                        text: '还有 ',
+                                        style: TextStyle(
+                                          fontSize: 16,
+                                          fontWeight: FontWeight.w500,
+                                          color: Colors.white.withOpacity(0.9),
+                                        ),
+                                      ),
+                                      TextSpan(
+                                        text: days == 0 ? '今天' : '$days',
+                                        style: const TextStyle(
+                                          fontSize: 19,
+                                          fontWeight: FontWeight.w800,
+                                          color: Colors.white,
+                                        ),
+                                      ),
+                                      TextSpan(
+                                        text: days == 0 ? '' : ' 天',
+                                        style: TextStyle(
+                                          fontSize: 16,
+                                          fontWeight: FontWeight.w500,
+                                          color: Colors.white.withOpacity(0.9),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  t3,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: Colors.white.withOpacity(0.75),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                );
+              },
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -243,7 +371,7 @@ class _HeroCard extends ConsumerWidget {
   }
 }
 
-/// 本月水电速览卡（原型「本月水电」卡还原）：
+/// 本月水电速览卡（原型：账期副标题 + 水电两格 + 预估合计行 + 小字说明）。
 /// 当前账期未计费 → 近 3 期均值预估；已计费 → 显示账单实际水电金额。
 class _UtilityOverviewCard extends ConsumerWidget {
   const _UtilityOverviewCard({required this.contractId});
@@ -253,65 +381,89 @@ class _UtilityOverviewCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final repo = ref.watch(billingRepositoryProvider);
-    return Container(
-      margin: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(16),
-      ),
+    final ink2 = appPalette(context, PaletteSlot.textSecondary);
+    return _Card(
       child: FutureBuilder<_UtilityOverview?>(
         future: _load(repo),
         builder: (context, snap) {
           if (snap.connectionState != ConnectionState.done) {
             return const SizedBox(
               height: 56,
-              child: Center(child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))),
+              child: Center(
+                  child: SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2))),
             );
           }
           final data = snap.data;
           if (data == null) return const SizedBox.shrink();
           final billed = data.bill != null;
-          String waterText, elecText;
+          final bg = appPalette(context, PaletteSlot.subgroup);
+          final period = data.period!;
+          String waterText, elecText, waterSub = '', elecSub = '';
           if (billed) {
             waterText = formatCents(data.bill!.bill.waterCents);
             elecText = formatCents(data.bill!.bill.elecCents);
           } else {
             final est = data.estimate;
-            waterText = est?.waterCents == null ? '—' : '≈${formatCents(est!.waterCents!)}';
-            elecText = est?.elecCents == null ? '—' : '≈${formatCents(est!.elecCents!)}';
+            waterText = est?.waterCents == null
+                ? '—'
+                : '≈${formatCents(est!.waterCents!)}';
+            elecText = est?.elecCents == null
+                ? '—'
+                : '≈${formatCents(est!.elecCents!)}';
+            waterSub = est == null || est.waterCents == null ? '' : '均值预估';
+            elecSub = est == null || est.elecCents == null ? '' : '均值预估';
           }
+          final total = billed
+              ? data.bill!.bill.waterCents + data.bill!.bill.elecCents
+              : (data.estimate?.waterCents ?? 0) + (data.estimate?.elecCents ?? 0);
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              _CardTitle(
+                '本月水电',
+                sub: '账期 '
+                    '${period.periodStart.month}.${period.periodStart.day}'
+                    ' ~ ${period.periodEnd.month}.${period.periodEnd.day}'
+                    ' · ${billed ? "已计费" : "读数未录，下为均值预估"}',
+              ),
+              const SizedBox(height: 10),
               Row(
                 children: [
-                  const Expanded(
-                    child: Text('本月水电', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                  Expanded(
+                    child: _metric(context, '💧 水费（${billed ? "实际" : "预估"}）',
+                        waterText, waterSub, RentBookColors.water, bg),
                   ),
-                  Text(
-                    billed ? '已计费' : '读数未录 · 均值预估',
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: billed ? RentBookColors.green : appPalette(context, PaletteSlot.textSecondary),
-                    ),
+                  Expanded(
+                    child: _metric(context, '⚡ 电费（${billed ? "实际" : "预估"}）',
+                        elecText, elecSub, RentBookColors.elec, bg),
                   ),
                 ],
               ),
               const SizedBox(height: 10),
               Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Expanded(child: _metric(context, '💧 水费', waterText, RentBookColors.water)),
-                  Expanded(child: _metric(context, '⚡ 电费', elecText, RentBookColors.elec)),
+                  Text('水电${billed ? "合计" : "预估合计"}',
+                      style: TextStyle(fontSize: 13, color: ink2)),
+                  Text(
+                    '${billed ? "" : "≈ "}${formatCents(total)}',
+                    style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        color: RentBookColors.primary),
+                  ),
                 ],
               ),
-              if (!billed) ...[
-                const SizedBox(height: 8),
-                const Text(
-                  '录读数后自动替换为精确账单金额',
-                  style: TextStyle(fontSize: 11, color: Color(0xFF8E8E93)),
-                ),
-              ],
+              const SizedBox(height: 6),
+              Text(
+                billed
+                    ? '生成账单时自动重算 · 调整读数后立即生效'
+                    : '录读数后替换为精确账单金额 · 生成账单时自动重算',
+                style: TextStyle(fontSize: 12, color: ink2),
+              ),
             ],
           );
         },
@@ -324,31 +476,296 @@ class _UtilityOverviewCard extends ConsumerWidget {
     final period = await repo.currentPeriod(contractId);
     if (period == null) return null;
     final bill = await repo.getBillViewByPeriod(period.id);
-    final estimate = bill != null ? null : await repo.estimateCurrent(contractId);
-    return _UtilityOverview(bill: bill, estimate: estimate);
+    final estimate =
+        bill != null ? null : await repo.estimateCurrent(contractId);
+    return _UtilityOverview(
+        bill: bill, estimate: estimate, period: period);
   }
 
-  Widget _metric(BuildContext context, String label, String value, Color color) => Container(
+  /// 单格指标（原型 stat-card：k 标签 12px / v 值 15px 加粗 + sub 小字）
+  Widget _metric(BuildContext context, String label, String value,
+          String sub, Color color, Color bg) =>
+      Container(
         margin: const EdgeInsets.symmetric(horizontal: 4),
-        padding: const EdgeInsets.symmetric(vertical: 10),
+        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
         decoration: BoxDecoration(
-          color: Theme.of(context).colorScheme.surface,
+          color: bg,
           borderRadius: BorderRadius.circular(12),
         ),
         child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(label, style: const TextStyle(fontSize: 12, color: Color(0xFF666F7D))),
+            Text(label,
+                style: TextStyle(
+                    fontSize: 12,
+                    color: appPalette(context, PaletteSlot.textTertiary))),
             const SizedBox(height: 4),
-            Text(value, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: color)),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text(value,
+                    style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        color: color)),
+                if (sub.isNotEmpty) ...[
+                  const SizedBox(width: 4),
+                  Text(sub,
+                      style: TextStyle(
+                          fontSize: 10,
+                          color: appPalette(context, PaletteSlot.textSecondary))),
+                ],
+              ],
+            ),
           ],
         ),
       );
 }
 
+/// 待办卡（原型「📝 待办：录入本期读数」）：账期到期提示 + 拍照水印说明 +
+/// 异常提示行（上月电用量 > 前月 × 1.5 时显示）。点击 → 录读数页。
+class _TodoCard extends ConsumerWidget {
+  const _TodoCard({required this.contractId});
+
+  final int contractId;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final repo = ref.watch(billingRepositoryProvider);
+    final ink2 = appPalette(context, PaletteSlot.textSecondary);
+    return _Card(
+      onTap: () => context.push('/bills/meter/$contractId'),
+      child: FutureBuilder<_TodoInfo?>(
+        future: _load(repo),
+        builder: (context, snap) {
+          final info = snap.data;
+          if (info == null) return const SizedBox.shrink();
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const _CardTitle('📝 待办：录入本期读数'),
+              const SizedBox(height: 6),
+              Text.rich(
+                TextSpan(children: [
+                  TextSpan(
+                      text:
+                          '${info.month}月账期将于 ${_md(info.due)} 到期（还有 ${info.daysLeft} 天）',
+                      style: TextStyle(fontSize: 13, color: ink2)),
+                  const TextSpan(text: '\n'),
+                  TextSpan(
+                      text: '支持拍照自动叠加时间水印',
+                      style: TextStyle(fontSize: 13, color: ink2)),
+                ]),
+                style: const TextStyle(height: 1.6),
+              ),
+              if (info.anomalyPct != null) ...[
+                const SizedBox(height: 8),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: appPalette(context, PaletteSlot.badgeOrangeBg),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    '💡 上月用电比前月高 ${info.anomalyPct}%，录入时留意',
+                    style: TextStyle(
+                        fontSize: 12,
+                        color: appPalette(context, PaletteSlot.chipText)),
+                  ),
+                ),
+              ],
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Future<_TodoInfo?> _load(BillingRepository repo) async {
+    final period = await repo.currentPeriod(contractId);
+    if (period == null) return null;
+    final daysLeft = period.dueDate.difference(DateTime.now()).inDays;
+    if (daysLeft < 0) return null;
+    // 近两期电用量 → 异常提示（>×1.5 时显示百分比）
+    int? anomalyPct;
+    final elec = await repo.latestMeter(contractId, MeterKind.electricity);
+    if (elec != null && elec.previousReading > 0) {
+      final last = elec.reading - elec.previousReading;
+      final prevRow = await _prevElec(repo, contractId, elec.id);
+      if (prevRow != null && prevRow.previousReading > 0) {
+        final prev = prevRow.reading - prevRow.previousReading;
+        if (prev > 0 && last > prev * 1.5) {
+          anomalyPct = (((last - prev) / prev) * 100).round();
+        }
+      }
+    }
+    return _TodoInfo(
+      month: period.periodEnd.month,
+      due: period.dueDate,
+      daysLeft: daysLeft,
+      anomalyPct: anomalyPct,
+    );
+  }
+
+  /// 电表倒数第二条抄表（id 之前最近一条）
+  Future<MeterEvent?> _prevElec(
+      BillingRepository repo, int contractId, int beforeId) async {
+    return repo.meterBefore(contractId, MeterKind.electricity, beforeId);
+  }
+  String _md(DateTime d) => '${d.month}-${d.day.toString().padLeft(2, '0')}';
+}
+
+/// 补录引导卡（原型「📥 补录历史账单」）→ 导入分流页
+class _ImportGuideCard extends StatelessWidget {
+  const _ImportGuideCard();
+
+  @override
+  Widget build(BuildContext context) {
+    final ink2 = appPalette(context, PaletteSlot.textSecondary);
+    return _Card(
+      onTap: () => context.push('/import'),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const _CardTitle('📥 补录历史账单'),
+          const SizedBox(height: 6),
+          Text.rich(
+            TextSpan(children: [
+              const TextSpan(text: '刚用上 RentBook？把旧账导入，统计趋势才完整\n'),
+              TextSpan(
+                  text: '支持 CSV 文件映射导入或手动逐条补录',
+                  style: TextStyle(fontSize: 13, color: ink2)),
+            ]),
+            style: TextStyle(fontSize: 13, color: ink2, height: 1.6),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 最近账单卡（原型：横向滚动 4 格小卡 = 月份/金额/状态徽章）
+class _RecentBillsCard extends StatelessWidget {
+  const _RecentBillsCard({required this.bills});
+
+  final List<BillView> bills;
+
+  @override
+  Widget build(BuildContext context) {
+    if (bills.isEmpty) return const SizedBox.shrink();
+    final recent = bills.take(4).toList();
+    return _Card(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const _CardTitle('最近账单'),
+          const SizedBox(height: 10),
+          SizedBox(
+            height: 84,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: recent.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 10),
+              itemBuilder: (context, i) {
+                final b = recent[i];
+                final meta = _statusMeta(context, b.displayStatus);
+                return Container(
+                  width: 122,
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: appPalette(context, PaletteSlot.subgroup),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '${b.periodEnd.month}月账单',
+                        style: TextStyle(
+                            fontSize: 12,
+                            color: appPalette(context, PaletteSlot.textTertiary)),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        formatCents(b.bill.totalCents),
+                        style: const TextStyle(
+                            fontSize: 16, fontWeight: FontWeight.w700),
+                      ),
+                      const Spacer(),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: meta.$2,
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(meta.$1,
+                            style: TextStyle(
+                                fontSize: 10, color: meta.$3)),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 状态徽章三元组（文案 / 背景色 / 前景色）——与原型 meta 映射对齐
+(String, Color, Color) _statusMeta(BuildContext context, BillDbStatus s) {
+  switch (s) {
+    case BillDbStatus.paid:
+      return (
+        '已交',
+        appPalette(context, PaletteSlot.badgeGreenBg),
+        RentBookColors.green,
+      );
+    case BillDbStatus.pending:
+      return (
+        '待交',
+        appPalette(context, PaletteSlot.badgeOrangeBg),
+        RentBookColors.elec,
+      );
+    case BillDbStatus.overdue:
+      return (
+        '逾期',
+        appPalette(context, PaletteSlot.badgeRedBg),
+        const Color(0xFFE05252),
+      );
+    case BillDbStatus.upcoming:
+      return (
+        '未计费',
+        appPalette(context, PaletteSlot.badgeGreyBg),
+        appPalette(context, PaletteSlot.textSecondary),
+      );
+  }
+}
+
+/// 待办卡信息
+class _TodoInfo {
+  const _TodoInfo({
+    required this.month,
+    required this.due,
+    required this.daysLeft,
+    this.anomalyPct,
+  });
+
+  final int month;
+  final DateTime due;
+  final int daysLeft;
+  final int? anomalyPct;
+}
+
 /// 速览卡数据
 class _UtilityOverview {
-  const _UtilityOverview({this.bill, this.estimate});
+  const _UtilityOverview({this.bill, this.estimate, this.period});
 
   final BillView? bill;
   final EstimateResult? estimate;
+  final dynamic period;
 }

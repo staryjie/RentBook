@@ -14,6 +14,7 @@ import '../../core/palette.dart';
 import '../../core/theme.dart';
 import '../../data/billing_repository.dart';
 import '../../data/reminder_repository.dart';
+import '../../domain/contract.dart';
 import '../../providers/providers.dart';
 
 /// 提醒开关的本地存储 key（M4 用 SharedPreferences，设置页后续统一迁 app_settings KV）
@@ -123,45 +124,6 @@ class _MePageState extends ConsumerState<MePage> {
 
   // ============ M6：导出与备份 ============
 
-  /// 弹「导出 / 备份 / 恢复」选择面板
-  Future<void> _showDataSheet() async {
-    final action = await showModalBottomSheet<String>(
-      context: context,
-      showDragHandle: true,
-      builder: (sheetCtx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Text('📊', style: TextStyle(fontSize: 22)),
-              title: const Text('导出账单 CSV'),
-              subtitle: const Text('全部账单流水，Excel 可直接打开',
-                  style: TextStyle(fontSize: 12)),
-              onTap: () => Navigator.pop(sheetCtx, 'csv'),
-            ),
-            ListTile(
-              leading: const Text('☁️', style: TextStyle(fontSize: 22)),
-              title: const Text('备份全部数据（JSON）'),
-              subtitle: const Text('12 表全量导出，可用于换机与恢复',
-                  style: TextStyle(fontSize: 12)),
-              onTap: () => Navigator.pop(sheetCtx, 'backup'),
-            ),
-            ListTile(
-              leading: const Text('♻️', style: TextStyle(fontSize: 22)),
-              title: const Text('从备份恢复'),
-              subtitle: const Text('选择 JSON 备份文件，覆盖当前数据',
-                  style: TextStyle(fontSize: 12)),
-              onTap: () => Navigator.pop(sheetCtx, 'restore'),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (action == 'csv') _exportCsv();
-    if (action == 'backup') _exportBackup();
-    if (action == 'restore') _confirmRestore();
-  }
-
   /// 导出账单 CSV 并拉起分享
   Future<void> _exportCsv() async {
     final messenger = ScaffoldMessenger.of(context);
@@ -225,29 +187,38 @@ class _MePageState extends ConsumerState<MePage> {
 
   @override
   Widget build(BuildContext context) {
+    final contractsAsync = ref.watch(contractsProvider);
     return Scaffold(
       appBar: AppBar(title: const Text('我的')),
       body: _loading
           ? const Center(child: CircularProgressIndicator(strokeWidth: 2))
           : ListView(
               children: [
-                _Group(title: '提醒', tiles: [
+                // 🔔 提醒设置
+                _Group(title: '🔔 提醒设置', children: [
                   SwitchListTile(
                     secondary: const Text('⏰', style: TextStyle(fontSize: 22)),
                     title: const Text('交租提醒', style: TextStyle(fontSize: 15)),
                     subtitle: Text(
-                      _enabled
-                          ? '提前 7/3/1 天 · 当天 · 逾期第 1 天 · 已排 $_planCount 条'
-                          : '已关闭',
+                      _enabled ? '已开启 · 已排 $_planCount 条' : '已关闭',
                       style: TextStyle(
                           fontSize: 12,
                           color: appPalette(context, PaletteSlot.textSecondary)),
                     ),
                     value: _enabled,
-                    // iOS 风格：选中轨道用主题绿色，白色滑块
                     activeColor: Colors.white,
                     activeTrackColor: RentBookColors.green,
                     onChanged: _toggle,
+                  ),
+                  const _InfoRow(label: '逾期每日提醒', value: '最长 30 天'),
+                  const _InfoRow(label: '合同到期提醒', value: '提前 30 天'),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+                    child: Text('点击通知直达对应账单 · 提前 7/3/1 天 · 当天 · 逾期提醒',
+                        style: TextStyle(
+                            fontSize: 12,
+                            color: appPalette(
+                                context, PaletteSlot.textSecondary))),
                   ),
                   _Tile(
                     icon: '🔔',
@@ -262,28 +233,84 @@ class _MePageState extends ConsumerState<MePage> {
                     onTap: _reschedule,
                   ),
                 ]),
-                _Group(title: '数据', tiles: [
+                // 📄 合同列表（原型：进行中在前）
+                _Group(title: '📄 合同', children: [
+                  contractsAsync.when(
+                    loading: () => const Padding(
+                        padding: EdgeInsets.all(16),
+                        child: Center(
+                            child: SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: CircularProgressIndicator(strokeWidth: 2)))),
+                    error: (e, _) => Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Text('合同加载失败：$e',
+                            style: const TextStyle(fontSize: 12))),
+                    data: (list) => list.isEmpty
+                        ? const Padding(
+                            padding: EdgeInsets.all(16),
+                            child: Text('暂无合同，去首页添加',
+                                style: TextStyle(
+                                    fontSize: 13, color: Color(0xFF8E8E93))))
+                        : Column(
+                            children: list.map((c) {
+                              return _Tile(
+                                icon: '🏠',
+                                label: '${c.title}（${c.status.label}）',
+                                note: '¥${(c.monthlyRentCents / 100).toStringAsFixed(0)}/月 · 每月 ${c.paymentDay} 日',
+                                onTap: c.id == null
+                                    ? null
+                                    : () => context.push('/contracts/${c.id}'),
+                              );
+                            }).toList(),
+                          ),
+                  ),
+                  _Tile(
+                    icon: '➕',
+                    label: '添加合同',
+                    note: '新建一份租房合同',
+                    onTap: () => context.push('/contracts/new'),
+                  ),
+                ]),
+                // ☁️ 数据与备份
+                _Group(title: '☁️ 数据与备份', children: [
+                  const _InfoRow(
+                      label: 'iCloud 备份',
+                      value: '本地优先 · 手动备份',
+                      valueColor: RentBookColors.green),
                   _Tile(
                     icon: '📥',
                     label: '导入历史账单',
-                    note: 'CSV 映射导入 / 手动补录（M7 已上线）',
+                    note: 'CSV 映射导入 / 手动补录',
                     onTap: () => context.push('/import'),
                   ),
                   _Tile(
-                    icon: '☁️',
-                    label: '导出与备份',
-                    note: 'CSV · JSON 备份 · 恢复（M6 已上线）',
-                    onTap: _showDataSheet,
+                    icon: '📊',
+                    label: '导出账单 CSV',
+                    note: '全部账单流水，Excel 可直接打开',
+                    onTap: _exportCsv,
+                  ),
+                  _Tile(
+                    icon: '💾',
+                    label: '手动备份（JSON）',
+                    note: '全量导出，可用于换机与恢复',
+                    onTap: _exportBackup,
+                  ),
+                  _Tile(
+                    icon: '♻️',
+                    label: '从备份恢复',
+                    note: '选择 JSON 备份文件，覆盖当前数据',
+                    onTap: _confirmRestore,
                   ),
                 ]),
-                const _Group(title: '其他', tiles: [
-                  _Tile(icon: '📄', label: '合同附件', note: '图片 / PDF 存档'),
-                  _Tile(icon: 'ℹ️', label: '关于 RentBook', note: 'v1.0.0 · MIT'),
-                ]),
-                _Group(title: '外观', tiles: [
+                // ⚙️ 通用
+                _Group(title: '⚙️ 通用', children: [
                   _ThemeTile(mode: ref.watch(themeModeProvider), onChanged: (m) {
                     ref.read(themeModeProvider.notifier).set(m);
                   }),
+                  const _InfoRow(label: '语言', value: '简体中文'),
+                  const _InfoRow(label: '版本', value: 'RentBook 0.1.0'),
                 ]),
               ],
             ),
@@ -291,11 +318,12 @@ class _MePageState extends ConsumerState<MePage> {
   }
 }
 
+/// 卡片分组（卡内标题 + 白色内容区）
 class _Group extends StatelessWidget {
-  const _Group({required this.title, required this.tiles});
+  const _Group({required this.title, required this.children});
 
   final String title;
-  final List<Widget> tiles;
+  final List<Widget> children;
 
   @override
   Widget build(BuildContext context) => Column(
@@ -305,15 +333,40 @@ class _Group extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(20, 18, 16, 6),
             child: Text(title,
                 style: const TextStyle(
-                    fontSize: 12,
-                    color: Color(0xFF8E8E93),
-                    fontWeight: FontWeight.w600)),
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF3A4454))),
           ),
           Card(
             margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 0),
-            child: Column(children: tiles),
+            child: Column(children: children),
           ),
         ],
+      );
+}
+
+/// 只读信息行：label 左 / value 右
+class _InfoRow extends StatelessWidget {
+  const _InfoRow({required this.label, required this.value, this.valueColor});
+
+  final String label;
+  final String value;
+  final Color? valueColor;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(label, style: const TextStyle(fontSize: 15)),
+            Text(value,
+                style: TextStyle(
+                    fontSize: 13,
+                    color: valueColor ??
+                        appPalette(context, PaletteSlot.textSecondary))),
+          ],
+        ),
       );
 }
 

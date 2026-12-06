@@ -13,9 +13,12 @@ import '../../core/money.dart';
 import '../../data/app_database.dart';
 import '../../providers/providers.dart';
 
-/// 合同编辑页（/contracts/new）
+/// 合同编辑页（/contracts/new 新建 · /contracts/:id/edit 编辑）
 class ContractEditPage extends ConsumerStatefulWidget {
-  const ContractEditPage({super.key});
+  const ContractEditPage({this.contractId, super.key});
+
+  /// 为空 = 新建；非空 = 编辑现有合同（回填 + 局部更新）
+  final int? contractId;
 
   @override
   ConsumerState<ContractEditPage> createState() => _ContractEditPageState();
@@ -33,6 +36,36 @@ class _ContractEditPageState extends ConsumerState<ContractEditPage> {
   DateTime _endDate = DateTime.now().add(const Duration(days: 365));
   int _paymentDay = 15;
   bool _saving = false;
+  bool _loading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.contractId != null) _loadContract();
+  }
+
+  /// 编辑模式：回填合同基础信息与当前单价
+  Future<void> _loadContract() async {
+    setState(() => _loading = true);
+    final db = ref.read(appDatabaseProvider);
+    final c = await db.getContract(widget.contractId!);
+    final price = await ref.read(contractRepositoryProvider).currentPrice(widget.contractId!);
+    if (c == null || !mounted) return;
+    setState(() {
+      _title.text = c.title;
+      _address.text = c.address;
+      _rent.text = (c.monthlyRentCents / 100).toString();
+      _deposit.text = (c.depositCents / 100).toString();
+      _startDate = c.startDate;
+      _endDate = c.endDate;
+      _paymentDay = c.paymentDay;
+      if (price != null) {
+        _water.text = price.waterUnitPrice.toString();
+        _elec.text = price.elecUnitPrice.toString();
+      }
+      _loading = false;
+    });
+  }
 
   @override
   void dispose() {
@@ -61,27 +94,54 @@ class _ContractEditPageState extends ConsumerState<ContractEditPage> {
     try {
       final db = ref.read(appDatabaseProvider);
       final rentCents = yuanToCents(_rent.text) ?? 0;
-      final contractId = await db.createContract(ContractsCompanion.insert(
-        title: _title.text.trim(),
-        address: Value(_address.text.trim().isEmpty ? null : _address.text.trim()),
-        monthlyRentCents: rentCents,
-        startDate: _startDate,
-        endDate: _endDate,
-        paymentDay: Value(_paymentDay),
-        depositCents: Value(yuanToCents(_deposit.text) ?? 0),
-        status: ContractDbStatus.active,
-      ));
-      // 价格史：与合同同时落库（调价不回溯的起点记录）
-      await db.into(db.priceHistory).insert(PriceHistoryCompanion.insert(
-            contractId: contractId,
-            monthlyRentCents: rentCents,
-            waterUnitPrice: double.tryParse(_water.text) ?? 5.5,
-            elecUnitPrice: double.tryParse(_elec.text) ?? 1.2,
-            effectiveFrom: _startDate,
-          ));
+      final depositCents = yuanToCents(_deposit.text) ?? 0;
+      final waterPrice = double.tryParse(_water.text) ?? 5.5;
+      final elecPrice = double.tryParse(_elec.text) ?? 1.2;
+
+      if (widget.contractId == null) {
+        // ---- 新建 ----
+        final contractId = await db.createContract(ContractsCompanion.insert(
+          title: _title.text.trim(),
+          address: Value(_address.text.trim().isEmpty ? null : _address.text.trim()),
+          monthlyRentCents: rentCents,
+          startDate: _startDate,
+          endDate: _endDate,
+          paymentDay: Value(_paymentDay),
+          depositCents: Value(depositCents),
+          status: ContractDbStatus.active,
+        ));
+        // 价格史：与合同同时落库（调价不回溯的起点记录）
+        await db.into(db.priceHistory).insert(PriceHistoryCompanion.insert(
+              contractId: contractId,
+              monthlyRentCents: rentCents,
+              waterUnitPrice: waterPrice,
+              elecUnitPrice: elecPrice,
+              effectiveFrom: _startDate,
+            ));
+      } else {
+        // ---- 编辑：基础信息局部更新 + 价格变更走 changePrice（自下期生效） ----
+        final id = widget.contractId!;
+        await db.updateContract(ContractsCompanion(
+          id: Value(id),
+          title: Value(_title.text.trim()),
+          address: Value(_address.text.trim().isEmpty ? null : _address.text.trim()),
+          startDate: Value(_startDate),
+          endDate: Value(_endDate),
+          paymentDay: Value(_paymentDay),
+          depositCents: Value(depositCents),
+        ));
+        final next = await ref.read(contractRepositoryProvider).nextPeriodStart(id);
+        await ref.read(contractRepositoryProvider).changePrice(
+              contractId: id,
+              rentCents: rentCents,
+              waterUnitPrice: waterPrice,
+              elecUnitPrice: elecPrice,
+              effectiveFrom: next,
+            );
+      }
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('合同已创建')),
+          SnackBar(content: Text(widget.contractId == null ? '合同已创建' : '合同已保存（价格自下期生效）')),
         );
         context.go('/home');
       }
@@ -91,14 +151,18 @@ class _ContractEditPageState extends ConsumerState<ContractEditPage> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('创建合同')),
-        body: Form(
-          key: _formKey,
-          child: ListView(
-            padding: const EdgeInsets.all(16),
-            children: [
-              const _Section('① 基础信息'),
+  Widget build(BuildContext context) {
+    final editing = widget.contractId != null;
+    return Scaffold(
+      appBar: AppBar(title: Text(editing ? '编辑合同' : '创建合同')),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator(strokeWidth: 2))
+          : Form(
+              key: _formKey,
+              child: ListView(
+                padding: const EdgeInsets.all(16),
+                children: [
+                  const _Section('① 基础信息'),
               TextFormField(
                 controller: _title,
                 decoration: const InputDecoration(
@@ -182,6 +246,8 @@ class _ContractEditPageState extends ConsumerState<ContractEditPage> {
                 '💡 改价从下一账期生效，历史账单不回溯（price_history 留痕）',
                 style: TextStyle(fontSize: 12, color: Color(0xFF8E8E93)),
               ),
+              const SizedBox(height: 16),
+              _managementSections(context),
               const SizedBox(height: 24),
               FilledButton(
                 onPressed: _saving ? null : _save,
@@ -191,6 +257,52 @@ class _ContractEditPageState extends ConsumerState<ContractEditPage> {
           ),
         ),
       );
+  }
+
+  /// 原型 ③④：固定项 / 室友分摊仅在编辑态可管理（跳合同详情页），新建态提示先保存
+  Widget _managementSections(BuildContext context) {
+    final editing = widget.contractId != null;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const _Section('③ 固定费用项（可选）'),
+        Card(
+          margin: EdgeInsets.zero,
+          child: Column(
+            children: [
+              ListTile(
+                leading: const Text('🧹', style: TextStyle(fontSize: 20)),
+                title: const Text('固定费用项', style: TextStyle(fontSize: 14)),
+                subtitle: Text(
+                    editing ? '清洁费 / 物业费 / 网费，跟合同走' : '保存合同后可在详情中启用',
+                    style: const TextStyle(fontSize: 12)),
+                trailing: const Icon(Icons.chevron_right, size: 18),
+                onTap: editing
+                    ? () => context.push('/contracts/${widget.contractId}')
+                    : () => ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('请先保存合同，再管理固定项'))),
+              ),
+            ],
+          ),
+        ),
+        const _Section('④ 室友与分摊'),
+        Card(
+          margin: EdgeInsets.zero,
+          child: ListTile(
+            leading: const Text('👥', style: TextStyle(fontSize: 20)),
+            title: const Text('管理室友与分摊规则', style: TextStyle(fontSize: 14)),
+            subtitle: const Text('合租时启用，整租无需添加',
+                style: TextStyle(fontSize: 12)),
+            trailing: const Icon(Icons.chevron_right, size: 18),
+            onTap: editing
+                ? () => context.push('/contracts/${widget.contractId}')
+                : () => ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('请先保存合同，再添加室友'))),
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 class _Section extends StatelessWidget {

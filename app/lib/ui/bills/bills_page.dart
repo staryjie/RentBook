@@ -1,7 +1,8 @@
-/// 账单列表 Tab —— 状态筛选 + 分组列表（原型 s-bills 还原）
+/// 账单列表 Tab —— 状态筛选 + 卡片列表（原型 s-bills L209-222 还原）
 ///
-/// M2：全部/待交/已交/逾期 四段筛选（overdue 为展示态：pending+过期），
-/// 每行显示账期月份、金额、状态徽章；点击进详情。
+/// 原型结构：nav 右上「筛选」action（原型为弹窗；本页已用四段 seg 内联筛选，
+/// action 改为打开同一组筛选的弹窗简化版）+ 卡片列表 + 归档小字。
+/// M2：全部/待交/已交/逾期 四段筛选（overdue 为展示态：pending+过期）。
 library;
 
 import 'package:flutter/material.dart';
@@ -49,10 +50,27 @@ class _BillsPageState extends ConsumerState<BillsPage> {
   Widget build(BuildContext context) {
     final bills = ref.watch(billsProvider(_filter.statuses));
     return Scaffold(
-      appBar: AppBar(title: const Text('账单')),
+      backgroundColor: appPalette(context, PaletteSlot.scaffold),
+      appBar: AppBar(
+        title: const Text('账单'),
+        actions: [
+          // 原型 nav 右上「筛选」action：打开筛选弹窗（与 seg 同一状态源）
+          TextButton(
+            onPressed: () => _showFilterSheet(),
+            child: const Text(
+              '筛选',
+              style: TextStyle(
+                fontSize: 14,
+                color: RentBookColors.primary,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+        ],
+      ),
       body: Column(
         children: [
-          // 状态筛选条（原型 seg 分段控件）
+          // seg 四段筛选（原型 bill-filter）
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
             child: Row(
@@ -78,20 +96,73 @@ class _BillsPageState extends ConsumerState<BillsPage> {
               data: (list) => list.isEmpty
                   ? const _EmptyBills()
                   : ListView.separated(
-                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
                       itemCount: list.length,
                       separatorBuilder: (_, __) => const SizedBox(height: 10),
                       itemBuilder: (_, i) => _BillCard(view: list[i]),
                     ),
             ),
           ),
+          // 归档小字（原型 L220）
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12, top: 2),
+            child: Text(
+              '— 更早的账单属于上一份合同（已归档）—',
+              style: TextStyle(
+                fontSize: 12,
+                color: appPalette(context, PaletteSlot.textSecondary),
+              ),
+            ),
+          ),
         ],
+      ),
+    );
+  }
+
+  /// 筛选弹窗（原型 sh-filter 的简化版：同一份 chips，选中即关闭）
+  void _showFilterSheet() {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Container(
+        decoration: BoxDecoration(
+          color: appPalette(ctx, PaletteSlot.card),
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(18)),
+        ),
+        padding: const EdgeInsets.fromLTRB(16, 18, 16, 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('筛选账单',
+                style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    color: appPalette(ctx, PaletteSlot.textPrimary))),
+            const SizedBox(height: 14),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final f in _Filter.values)
+                  _FilterChip(
+                    label: f.label,
+                    selected: _filter == f,
+                    onTap: () {
+                      setState(() => _filter = f);
+                      Navigator.of(ctx).pop();
+                    },
+                  ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }
 }
 
-/// 筛选 chip
+/// 筛选 chip（原型 seg 按钮：选中实心主色，未选浅底）
 class _FilterChip extends StatelessWidget {
   const _FilterChip({
     required this.label,
@@ -109,9 +180,12 @@ class _FilterChip extends StatelessWidget {
       onTap: onTap,
       child: Container(
         height: 36,
+        padding: const EdgeInsets.symmetric(horizontal: 16),
         alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: selected ? RentBookColors.primary : appPalette(context, PaletteSlot.chipBg),
+          color: selected
+              ? RentBookColors.primary
+              : appPalette(context, PaletteSlot.chipBg),
           borderRadius: BorderRadius.circular(10),
         ),
         child: Text(
@@ -119,7 +193,9 @@ class _FilterChip extends StatelessWidget {
           style: TextStyle(
             fontSize: 13,
             fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-            color: selected ? Colors.white : appPalette(context, PaletteSlot.chipText),
+            color: selected
+                ? Colors.white
+                : appPalette(context, PaletteSlot.chipText),
           ),
         ),
       ),
@@ -132,23 +208,28 @@ class _EmptyBills extends StatelessWidget {
   const _EmptyBills();
 
   @override
-  Widget build(BuildContext context) => const Center(
+  Widget build(BuildContext context) => Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text('🧾', style: TextStyle(fontSize: 52)),
-            SizedBox(height: 12),
+            const Text('🧾', style: TextStyle(fontSize: 52)),
+            const SizedBox(height: 12),
             Text('暂无账单',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
-            SizedBox(height: 6),
+                style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                    color: appPalette(context, PaletteSlot.textPrimary))),
+            const SizedBox(height: 6),
             Text('在合同里生成账单后，这里会按月列出',
-                style: TextStyle(fontSize: 13, color: Color(0xFF8E8E93))),
+                style: TextStyle(
+                    fontSize: 13,
+                    color: appPalette(context, PaletteSlot.textSecondary))),
           ],
         ),
       );
 }
 
-/// 账单卡片
+/// 账单卡片（原型 bill-list 行卡：月份徽标 + 账期 + 合同名 + 金额 + 状态徽章）
 class _BillCard extends StatelessWidget {
   const _BillCard({required this.view});
 
@@ -194,14 +275,18 @@ class _BillCard extends StatelessWidget {
                 children: [
                   Text(
                     '${view.periodStart.month}/${view.periodStart.day} - ${view.periodEnd.month}/${view.periodEnd.day}',
-                    style: const TextStyle(
-                        fontSize: 15, fontWeight: FontWeight.w600),
+                    style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        color: appPalette(context, PaletteSlot.textPrimary)),
                   ),
                   const SizedBox(height: 3),
                   Text(
                     view.contractTitle,
-                    style: const TextStyle(
-                        fontSize: 12, color: Color(0xFF8E8E93)),
+                    style: TextStyle(
+                        fontSize: 12,
+                        color:
+                            appPalette(context, PaletteSlot.textSecondary)),
                   ),
                 ],
               ),
@@ -211,14 +296,16 @@ class _BillCard extends StatelessWidget {
               children: [
                 Text(
                   formatCents(view.bill.totalCents),
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 15,
                     fontWeight: FontWeight.w700,
+                    color: appPalette(context, PaletteSlot.textPrimary),
                   ),
                 ),
                 const SizedBox(height: 4),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                   decoration: BoxDecoration(
                     color: meta.$2,
                     borderRadius: BorderRadius.circular(999),
@@ -237,7 +324,9 @@ class _BillCard extends StatelessWidget {
   }
 
   /// 状态徽章（文案 / 底色 / 字色）
-  (String, Color, Color) _statusMeta(BuildContext context, BillDbStatus status) => switch (status) {
+  (String, Color, Color) _statusMeta(
+          BuildContext context, BillDbStatus status) =>
+      switch (status) {
         BillDbStatus.paid => (
           '已交',
           appPalette(context, PaletteSlot.badgeGreenBg),
@@ -251,10 +340,10 @@ class _BillCard extends StatelessWidget {
         BillDbStatus.overdue => (
           '逾期',
           appPalette(context, PaletteSlot.badgeRedBg),
-          const Color(0xFFFF3B30),
+          const Color(0xFFE05252),
         ),
         BillDbStatus.upcoming => (
-          '未开始',
+          '未计费',
           appPalette(context, PaletteSlot.chipBg),
           appPalette(context, PaletteSlot.textSecondary),
         ),
