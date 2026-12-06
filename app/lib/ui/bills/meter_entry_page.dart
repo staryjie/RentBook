@@ -212,6 +212,10 @@ class _MeterEntryPageState extends ConsumerState<MeterEntryPage> {
                 )
               : const Text('保存并计费'),
         ),
+        // 底部留白：修正模式下内容超长，保存按钮会被底部 Tab 栏裁剪成
+        // 不可点（accessibility 树缺失节点，需上滑才能点）——留出一屏
+        // 余量保证按钮始终可点；被 Tab 栏遮挡的问题应由壳层修复
+        const SizedBox(height: 96),
       ],
     );
   }
