@@ -4,7 +4,7 @@
 >
 > A rent & utility tracker for tenants, built with Flutter. Meter-based billing (rent / water / electricity), monthly bills, multi-level payment reminders, charts & insights, roommate cost splitting, watermarked meter photos, CSV export & iCloud backup. iOS-first, Android-ready.
 
-![Platform](https://img.shields.io/badge/platform-iOS%20%7C%20Android-blue) ![Framework](https://img.shields.io/badge/framework-Flutter-02569B) ![Status](https://img.shields.io/badge/status-%E8%AE%BE%E8%AE%A1%E9%98%B6%E6%AE%B5-orange)
+![Platform](https://img.shields.io/badge/platform-iOS%20%7C%20Android-blue) ![Framework](https://img.shields.io/badge/framework-Flutter-02569B) ![Status](https://img.shields.io/badge/status-M1~M6%20%E5%8A%9F%E8%83%BD%E5%AE%8C%E6%88%90-brightgreen) ![Version](https://img.shields.io/badge/version-v0.1.0-blue)
 
 <p align="center"><img src="docs/branding/icon-1024.png" width="128" alt="RentBook App 图标"></p>
 
@@ -41,13 +41,24 @@
 |---|---|
 | [docs/FEATURES.md](docs/FEATURES.md) | 功能清单（F-01~F-70+，含优先级 P0/P1/P2 与二期范围） |
 | [docs/DESIGN.md](docs/DESIGN.md) | 开发文档（技术选型、架构、数据模型、业务规则、里程碑） |
+| [CHANGELOG.md](CHANGELOG.md) | 版本变更记录 |
 | [prototype/rent_app_prototype.html](prototype/rent_app_prototype.html) | 可点击 HTML 原型（浏览器直接打开，双击即可体验） |
 
-## 🚀 开发计划
+## 🚀 开发进度
 
-里程碑 M1~M6 共约 5.5 周（详见 [DESIGN.md §5](docs/DESIGN.md)）：
+功能里程碑 **M1~M6 已全部完成**（详见 [DESIGN.md §5](docs/DESIGN.md) 与 [CHANGELOG.md](CHANGELOG.md)）：
 
-M1 工程骨架 → M2 账期引擎/抄表/账单 → M3 提醒/深链 → M4 统计三图 → M5 分摊/导出/备份 → M6 打磨与 iOS 上架准备
+- ✅ M1 工程骨架（Flutter + Riverpod + drift，4 Tab 导航，构建链定版）
+- ✅ M2 账期引擎/抄表/账单（真实 drift 数据层 + 首页/账单页）
+- ✅ M3 统计三图（fl_chart 堆叠柱状/折线/饼图 + 统计引擎）
+- ✅ M4 交租提醒（本地通知 5 级调度 + 深链 + 我的页开关）
+- ✅ M4.5 读数拍照水印（image_picker + 位图水印服务）
+- ✅ M5 合同管理完善（调价/押金/室友/续租/结束合同，schema v2）
+- ✅ M6 导出与备份（CSV/月账单分享/JSON 备份恢复）
+
+质量基线：**83 个测试全部通过 · flutter analyze 0 issue · Android APK 构建验证通过**。
+
+待办（后续版本）：真机冒烟与权限补齐（相机/相册/通知）、历史账单导入落地、iOS 打包（需 macOS/GitHub Actions）。
 
 ## 🛠 技术栈
 
