@@ -4,7 +4,7 @@
 /// 金额以「分」为单位的整数存储，避免浮点误差；UI 层负责格式化。
 library;
 
-import '../../data/app_database.dart' show DepositStatus;
+import '../../data/app_database.dart' show DepositStatus, RentMode;
 
 class Contract {
   const Contract({
@@ -15,6 +15,8 @@ class Contract {
     required this.startDate,
     required this.endDate,
     required this.paymentDay,
+    this.rentMode = RentMode.shared,
+    this.depositPaidDate,
     required this.depositCents,
     this.depositStatus = DepositStatus.held,
     this.depositReturnedCents,
@@ -44,6 +46,12 @@ class Contract {
   /// 交租日（1~28；月末特殊值 31 表示当月最后一天）
   final int paymentDay;
 
+  /// 租房方式（shared 合租需分摊 / whole 整租不生成分摊）
+  final RentMode rentMode;
+
+  /// 押金缴纳日期（可选，原型 sh-deposit）
+  final DateTime? depositPaidDate;
+
   /// 押金（分）
   final int depositCents;
 
@@ -70,6 +78,9 @@ class Contract {
     DateTime? startDate,
     DateTime? endDate,
     int? paymentDay,
+    RentMode? rentMode,
+    DateTime? depositPaidDate,
+    bool clearDepositPaidDate = false,
     int? depositCents,
     DepositStatus? depositStatus,
     int? depositReturnedCents,
@@ -87,6 +98,9 @@ class Contract {
         startDate: startDate ?? this.startDate,
         endDate: endDate ?? this.endDate,
         paymentDay: paymentDay ?? this.paymentDay,
+        rentMode: rentMode ?? this.rentMode,
+        depositPaidDate:
+            clearDepositPaidDate ? null : (depositPaidDate ?? this.depositPaidDate),
         depositCents: depositCents ?? this.depositCents,
         depositStatus: depositStatus ?? this.depositStatus,
         depositReturnedCents:

@@ -91,4 +91,67 @@ void main() {
       expect(plan, isEmpty);
     });
   });
+
+  group('ReminderConfig 可配置档位（原型 s-remind）', () {
+    final due = DateTime(2026, 12, 15);
+    final now = DateTime(2026, 11, 1);
+
+    test('自定义提前档位 + 通知时刻', () {
+      const config = ReminderConfig(beforeDays: {5, 0}, hour: 18);
+      final plan = reminderPlanForBill(
+        billId: 42,
+        dueDate: due,
+        now: now,
+        config: config,
+      );
+      // 提前 5 天 + 当天 + 逾期 1 天 = 3 条
+      expect(plan.length, 3);
+      expect(plan.map((p) => p.scheduled).toList(), [
+        DateTime(2026, 12, 10, 18),
+        DateTime(2026, 12, 15, 18),
+        DateTime(2026, 12, 16, 18),
+      ]);
+      for (final p in plan) {
+        expect(p.scheduled.hour, 18);
+      }
+    });
+
+    test('关闭交租日当天档位 → 不排当天提醒', () {
+      const config = ReminderConfig(beforeDays: {7, 3, 1});
+      final plan = reminderPlanForBill(
+        billId: 42,
+        dueDate: due,
+        now: now,
+        config: config,
+      );
+      expect(plan.any((p) => p.scheduled.day == 15), isFalse);
+      expect(plan.length, 4); // 3 提前 + 1 逾期
+    });
+
+    test('逾期每日模式按天排，受 id 空间上限保护', () {
+      const config = ReminderConfig(beforeDays: {0}, overdueDaily: true, overdueMaxDays: 5);
+      final plan = reminderPlanForBill(
+        billId: 42,
+        dueDate: due,
+        now: now,
+        config: config,
+      );
+      // 当天 + 逾期第 1~5 天 = 6 条
+      expect(plan.length, 6);
+      expect(plan.where((p) => p.kind == ReminderKind.overdue).length, 5);
+      final overlap = plan.map((p) => p.id).toSet();
+      expect(overlap.length, 6, reason: 'id 不冲突');
+    });
+
+    test('planForUpcomingBills 透传配置', () {
+      const config = ReminderConfig(beforeDays: {1}, hour: 8);
+      final plan = planForUpcomingBills(
+        bills: [UpcomingBill(id: 1, dueDate: due)],
+        now: now,
+        config: config,
+      );
+      expect(plan.every((p) => p.scheduled.hour == 8), isTrue);
+      expect(plan.any((p) => p.title.contains('1 天后到期')), isTrue);
+    });
+  });
 }

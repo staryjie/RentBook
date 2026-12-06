@@ -14,6 +14,7 @@ import 'package:drift/drift.dart';
 
 import 'app_database.dart';
 import '../domain/billing_engine.dart';
+import '../domain/split_engine.dart';
 
 /// 账单 + 账期 + 合同标题的视图模型（列表/详情共用）
 class BillView {
@@ -213,6 +214,7 @@ class BillingRepository {
           ));
       await (_db.update(_db.billingPeriods)..where((t) => t.id.equals(periodId)))
           .write(const BillingPeriodsCompanion(generated: Value(true)));
+      await _rebuildSplits(contract, id, waterCents, elecCents);
       return id;
     }
 
@@ -228,7 +230,74 @@ class BillingRepository {
     );
     await (_db.update(_db.billingPeriods)..where((t) => t.id.equals(periodId)))
         .write(const BillingPeriodsCompanion(generated: Value(true)));
+    await _rebuildSplits(contract, existingBill.id, waterCents, elecCents);
     return existingBill.id;
+  }
+
+  /// 按当前分摊规则重算该账单的 splits 快照（整租/无规则则清空）
+  Future<void> _rebuildSplits(
+      ContractRow contract, int billId, int waterCents, int elecCents) async {
+    await (_db.delete(_db.billSplits)..where((t) => t.billId.equals(billId))).go();
+    if (contract.rentMode == RentMode.whole) return;
+    final rules = await (_db.select(_db.splitRules)
+          ..where((t) => t.contractId.equals(contract.id)))
+        .get();
+    if (rules.isEmpty) return;
+    for (final kind in SplitKind.values) {
+      final kindRules = rules.where((r) => r.kind == kind).toList();
+      if (kindRules.isEmpty) continue;
+      final total = kind == SplitKind.water ? waterCents : elecCents;
+      final allocations = allocateSplit(
+        totalCents: total,
+        rules: kindRules
+            .map((r) => SplitRuleInput(
+                  roommateId: r.roommateId,
+                  mode: r.mode,
+                  ratio: r.ratio,
+                  fixedCents: r.fixedCents,
+                ))
+            .toList(),
+      );
+      for (final a in allocations) {
+        await _db.into(_db.billSplits).insert(BillSplitsCompanion.insert(
+              billId: billId,
+              roommateId: a.roommateId,
+              kind: kind,
+              amountCents: a.amountCents,
+            ));
+      }
+    }
+  }
+
+  /// 交租日/租期调整后收回未来未收账期并重算（原型 sh-payday/sh-term）
+  ///
+  /// 只收回 periodStart ≥ 今天 且账单未支付（upcoming/pending）的账期；
+  /// 已交/逾期账单历史不回溯。随后 ensurePeriods 按新交租日重建。
+  Future<int> recalcFutureBills(int contractId) async {
+    final from = dayStart(DateTime.now());
+    final periods = await (_db.select(_db.billingPeriods)
+          ..where((t) => t.contractId.equals(contractId))
+          ..orderBy([(t) => OrderingTerm.asc(t.periodStart)]))
+        .get();
+    var removed = 0;
+    for (final p in periods) {
+      if (p.periodStart.isBefore(from)) continue;
+      final bills = await (_db.select(_db.bills)
+            ..where((t) => t.periodId.equals(p.id)))
+          .get();
+      final canReset = bills.isEmpty ||
+          bills.every((b) =>
+              b.status == BillDbStatus.upcoming || b.status == BillDbStatus.pending);
+      if (!canReset) continue;
+      for (final b in bills) {
+        await (_db.delete(_db.billSplits)..where((t) => t.billId.equals(b.id))).go();
+        await (_db.delete(_db.bills)..where((t) => t.id.equals(b.id))).go();
+      }
+      await (_db.delete(_db.billingPeriods)..where((t) => t.id.equals(p.id))).go();
+      removed++;
+    }
+    await ensurePeriods(contractId);
+    return removed;
   }
 
   /// 计费用量口径：换表时以新表底数为基线，否则以上期读数为基线。

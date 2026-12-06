@@ -7,6 +7,8 @@
 /// /bills/:id       账单详情
 /// /bills/:id/meter 录读数（参数为合同 id，从账单详情/首页跳入）
 /// /contracts/:id/meter-replace 换表登记（参数为合同 id，从合同详情跳入）
+/// /remind          提醒设置（原型 s-remind）
+/// /contracts/:id/roommates 室友与分摊规则（原型 s-roommates）
 library;
 
 import 'package:go_router/go_router.dart';
@@ -18,8 +20,10 @@ import '../ui/bills/meter_entry_page.dart';
 import '../ui/bills/meter_replace_page.dart';
 import '../ui/stats/stats_page.dart';
 import '../ui/me/me_page.dart';
+import '../ui/me/remind_page.dart';
 import '../ui/contract/contract_edit_page.dart';
 import '../ui/contract/contract_detail_page.dart';
+import '../ui/contract/roommates_page.dart';
 import '../ui/import/import_page.dart';
 import '../ui/home_shell.dart';
 
@@ -80,11 +84,19 @@ GoRouter buildRouter() => GoRouter(
           ),
         ),
         GoRoute(
+          path: '/contracts/:id/roommates',
+          builder: (_, state) => RoommatesPage(
+            contractId: int.parse(state.pathParameters['id']!),
+          ),
+        ),
+        GoRoute(
           path: '/contracts/:id',
           builder: (_, state) => ContractDetailPage(
             id: int.parse(state.pathParameters['id']!),
           ),
         ),
+        // 提醒设置：从「我的」进入，全屏不带 Tab 栏（原型 s-remind）
+        GoRoute(path: '/remind', builder: (_, __) => const RemindPage()),
         // M7 历史账单导入：分流首屏 / CSV 向导 / 手动补录（全屏不带 Tab 栏，同录读数模式）
         GoRoute(path: '/import', builder: (_, __) => const ImportPage()),
         GoRoute(path: '/import/csv', builder: (_, __) => const CsvImportPage()),

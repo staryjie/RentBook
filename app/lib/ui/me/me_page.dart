@@ -7,18 +7,12 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
-import '../../core/notification_service.dart';
 import '../../core/palette.dart';
 import '../../core/theme.dart';
-import '../../data/billing_repository.dart';
-import '../../data/reminder_repository.dart';
+import '../../data/settings_repository.dart';
 import '../../domain/contract.dart';
 import '../../providers/providers.dart';
-
-/// 提醒开关的本地存储 key（M4 用 SharedPreferences，设置页后续统一迁 app_settings KV）
-const _kReminderEnabled = 'reminder.enabled';
 
 /// CSV 导出范围（底部弹窗单选；对应原型 sh-export 的三个 chip）
 enum _CsvExportScope {
@@ -49,15 +43,13 @@ class _MePageState extends ConsumerState<MePage> {
     _load();
   }
 
-  /// 读取开关状态与当前计划条数
+  /// 读取总开关与当前提醒条数；设置页返回后由入口卡片 onTap 再次触发。
   Future<void> _load() async {
-    final sp = await SharedPreferences.getInstance();
-    final enabled = sp.getBool(_kReminderEnabled) ?? true;
+    final settings = ref.read(settingsRepositoryProvider);
+    final enabled = await settings.get(kReminderEnabled) != 'false';
     var count = 0;
     if (enabled) {
-      final db = ref.read(appDatabaseProvider);
-      final repo = ReminderRepository(db);
-      count = await repo.planCount();
+      count = (await ref.read(reminderRepositoryProvider).buildPlan()).length;
     }
     if (!mounted) return;
     setState(() {
@@ -65,71 +57,6 @@ class _MePageState extends ConsumerState<MePage> {
       _planCount = count;
       _loading = false;
     });
-  }
-
-  /// 切换提醒开关：关=撤销全部 pending；开=重建计划
-  Future<void> _toggle(bool value) async {
-    setState(() => _enabled = value);
-    final sp = await SharedPreferences.getInstance();
-    await sp.setBool(_kReminderEnabled, value);
-    final svc = NotificationService.instance;
-    if (!value) {
-      await svc.cancelAll();
-    } else {
-      final granted = await svc.init();
-      if (!granted) {
-        if (!mounted) return;
-        setState(() => _enabled = false);
-        await sp.setBool(_kReminderEnabled, false);
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('通知权限未授予，请到系统设置中开启')),
-        );
-        return;
-      }
-      final db = ref.read(appDatabaseProvider);
-      final plan = await ReminderRepository(db).buildPlan();      await svc.cancelAll();
-      await svc.scheduleAll(plan);
-    }
-    await _load();
-  }
-
-  /// 立即重排（合同/账单变化后手动触发）
-  Future<void> _reschedule() async {
-    final db = ref.read(appDatabaseProvider);
-    final billing = BillingRepository(db);
-    final contracts = await db.watchContracts().first;
-    for (final c in contracts) {
-      final id = c.id;
-      if (id == null) continue;
-      await billing.ensurePeriods(id);
-    }
-    final plan = await ReminderRepository(db).buildPlan();
-    final svc = NotificationService.instance;
-    await svc.cancelAll();
-    await svc.scheduleAll(plan);
-    await _load();
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('已重排 ${plan.length} 条提醒（提前 7/3/1 天 · 当天 · 逾期）')),
-    );
-  }
-
-  /// 发一条立即展示的测试通知（验证权限与展示链路）
-  Future<void> _testNotify() async {
-    final granted = await NotificationService.instance.init();
-    if (!granted) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('通知权限未授予，请到系统设置中开启')),
-      );
-      return;
-    }
-    await NotificationService.instance.showTestNotification();
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('测试通知已发送（下拉通知栏查看）')),
-    );
   }
 
   // ============ M6：导出与备份 ============
@@ -305,43 +232,17 @@ class _MePageState extends ConsumerState<MePage> {
           ? const Center(child: CircularProgressIndicator(strokeWidth: 2))
           : ListView(
               children: [
-                // 🔔 提醒设置
+                // 提醒设置（详情已拆到独立 /remind 页）
                 _Group(title: '🔔 提醒设置', children: [
-                  SwitchListTile(
-                    secondary: const Text('⏰', style: TextStyle(fontSize: 22)),
-                    title: const Text('交租提醒', style: TextStyle(fontSize: 15)),
-                    subtitle: Text(
-                      _enabled ? '已开启 · 已排 $_planCount 条' : '已关闭',
-                      style: TextStyle(
-                          fontSize: 12,
-                          color: appPalette(context, PaletteSlot.textSecondary)),
-                    ),
-                    value: _enabled,
-                    activeColor: Colors.white,
-                    activeTrackColor: RentBookColors.green,
-                    onChanged: _toggle,
-                  ),
-                  const _InfoRow(label: '逾期每日提醒', value: '最长 30 天'),
-                  const _InfoRow(label: '合同到期提醒', value: '提前 30 天'),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-                    child: Text('点击通知直达对应账单 · 提前 7/3/1 天 · 当天 · 逾期提醒',
-                        style: TextStyle(
-                            fontSize: 12,
-                            color: appPalette(
-                                context, PaletteSlot.textSecondary))),
-                  ),
                   _Tile(
                     icon: '🔔',
-                    label: '发送测试通知',
-                    note: '立即展示一条，验证通知链路',
-                    onTap: _testNotify,
-                  ),
-                  _Tile(
-                    icon: '🔄',
-                    label: '重新排期',
-                    note: '账单变化后手动刷新提醒计划',
-                    onTap: _reschedule,
+                    label: '交租提醒',
+                    note: '${_enabled ? '已开启 · 已排 $_planCount 条' : '已关闭'}'
+                        ' · 提前档位·通知时间·逾期提醒',
+                    onTap: () async {
+                      await context.push('/remind');
+                      if (mounted) await _load();
+                    },
                   ),
                 ]),
                 // 📄 合同列表（原型：进行中在前）

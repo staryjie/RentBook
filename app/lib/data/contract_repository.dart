@@ -12,12 +12,17 @@ library;
 import 'package:drift/drift.dart';
 
 import 'app_database.dart';
+import 'billing_repository.dart';
 
 /// 合同子资源仓库
 class ContractRepository {
-  ContractRepository(this._db);
+  ContractRepository(this._db, {BillingRepository? billing})
+      : _billing = billing;
 
   final AppDatabase _db;
+
+  /// 交租日/租期调整后收回未来账期重算（由 providers 注入；测试可不注入）
+  final BillingRepository? _billing;
 
   // ============ 价格（调价不回溯） ============
 
@@ -162,12 +167,13 @@ class ContractRepository {
 
   // ============ 押金 ============
 
-  /// 更新押金状态/退还金额/备注（退还金额 ≤ 押金，否则抛 ArgumentError）
+  /// 更新押金状态/退还金额/备注/缴纳日期（退还金额 ≤ 押金，否则抛 ArgumentError）
   Future<void> updateDeposit({
     required int contractId,
     required DepositStatus status,
     int? returnedCents,
     String? note,
+    DateTime? paidDate,
   }) async {
     final contract = await (_db.select(_db.contracts)
           ..where((t) => t.id.equals(contractId)))
@@ -186,6 +192,8 @@ class ContractRepository {
       depositStatus: Value(status),
       depositReturnedCents: Value(resolved),
       depositNote: note == null ? const Value.absent() : Value(note),
+      depositPaidDate:
+          paidDate == null ? const Value.absent() : Value(paidDate),
     ));
   }
 
@@ -236,5 +244,141 @@ class ContractRepository {
         effectiveFrom: contract.endDate.add(const Duration(days: 1)),
       );
     }
+  }
+
+  // ============ 交租日版本化（原型 sh-payday） ============
+
+  /// 交租日变更历史（升序，供账期生成按生效日取版本）
+  Future<List<PaymentDayHistoryData>> paymentDayHistory(int contractId) {
+    return (_db.select(_db.paymentDayHistory)
+          ..where((t) => t.contractId.equals(contractId))
+          ..orderBy([(t) => OrderingTerm.asc(t.effectiveFrom)]))
+        .get();
+  }
+
+  /// 修改交租日：写历史 + 同步合同主记录（[effectiveFrom] 起生效）
+  ///
+  /// 已生成账单不动；未来未收账期由 BillingRepository.recalcFutureBills 收回重算。
+  Future<void> changePaymentDay({
+    required int contractId,
+    required int paymentDay,
+    required DateTime effectiveFrom,
+  }) async {
+    if (paymentDay < 1 || paymentDay > 31) {
+      throw ArgumentError('交租日必须在 1~31（31=月末）之间');
+    }
+    await _db.into(_db.paymentDayHistory).insert(PaymentDayHistoryCompanion.insert(
+          contractId: contractId,
+          paymentDay: paymentDay,
+          effectiveFrom: effectiveFrom,
+        ));
+    await (_db.update(_db.contracts)..where((t) => t.id.equals(contractId)))
+        .write(ContractsCompanion(paymentDay: Value(paymentDay)));
+    await _billing?.recalcFutureBills(contractId);
+  }
+
+  // ============ 租期调整（原型 sh-term） ============
+
+  /// 调整租期起止日（可缩短），未来未收账期收回重算
+  Future<void> adjustTerm({
+    required int contractId,
+    required DateTime startDate,
+    required DateTime endDate,
+  }) async {
+    if (!endDate.isAfter(startDate)) {
+      throw ArgumentError('结束日必须晚于开始日');
+    }
+    await (_db.update(_db.contracts)..where((t) => t.id.equals(contractId)))
+        .write(ContractsCompanion(
+      startDate: Value(startDate),
+      endDate: Value(endDate),
+    ));
+    await _billing?.recalcFutureBills(contractId);
+  }
+
+  /// 租房方式（合租/整租）：整租不生成分摊
+  Future<void> setRentMode(int contractId, RentMode mode) async {
+    await (_db.update(_db.contracts)..where((t) => t.id.equals(contractId)))
+        .write(ContractsCompanion(rentMode: Value(mode)));
+  }
+
+  // ============ 分摊规则（原型 s-roommates） ============
+
+  ///  upsert 单个室友单条费用项规则
+  Future<void> upsertSplitRule({
+    required int contractId,
+    required int roommateId,
+    required SplitKind kind,
+    required SplitMode mode,
+    double? ratio,
+    int? fixedCents,
+  }) async {
+    if (mode == SplitMode.ratio && (ratio == null || ratio < 0 || ratio > 1)) {
+      throw ArgumentError('比例必须在 0~1 之间');
+    }
+    if (mode == SplitMode.fixed && (fixedCents == null || fixedCents < 0)) {
+      throw ArgumentError('固定金额必须 ≥ 0');
+    }
+    final existing = await (_db.select(_db.splitRules)
+          ..where((t) =>
+              t.roommateId.equals(roommateId) & t.kind.equalsValue(kind)))
+        .getSingleOrNull();
+    if (existing == null) {
+      await _db.into(_db.splitRules).insert(SplitRulesCompanion.insert(
+            contractId: contractId,
+            roommateId: roommateId,
+            kind: kind,
+            mode: mode,
+            ratio: Value(mode == SplitMode.ratio ? ratio : null),
+            fixedCents: Value(mode == SplitMode.fixed ? fixedCents : null),
+          ));
+      return;
+    }
+    await (_db.update(_db.splitRules)..where((t) => t.id.equals(existing.id)))
+        .write(SplitRulesCompanion(
+      mode: Value(mode),
+      ratio: Value(mode == SplitMode.ratio ? ratio : null),
+      fixedCents: Value(mode == SplitMode.fixed ? fixedCents : null),
+    ));
+  }
+
+  /// 合同下全部分摊规则
+  Future<List<SplitRule>> splitRules(int contractId) {
+    return (_db.select(_db.splitRules)
+          ..where((t) => t.contractId.equals(contractId))
+          ..orderBy([(t) => OrderingTerm.asc(t.id)]))
+        .get();
+  }
+
+  /// 删除室友规则（removeRoommate 已级联调用）
+  Future<void> deleteSplitRulesFor(int roommateId) async {
+    await (_db.delete(_db.splitRules)
+          ..where((t) => t.roommateId.equals(roommateId)))
+        .go();
+  }
+
+  // ============ 合同附件（原型 s-contract 附件入口） ============
+
+  Future<int> addAttachment({
+    required int contractId,
+    required String filePath,
+    required String mimeType,
+  }) {
+    return _db.into(_db.attachments).insert(AttachmentsCompanion.insert(
+          contractId: contractId,
+          filePath: filePath,
+          mimeType: mimeType,
+        ));
+  }
+
+  Future<List<Attachment>> attachments(int contractId) {
+    return (_db.select(_db.attachments)
+          ..where((t) => t.contractId.equals(contractId))
+          ..orderBy([(t) => OrderingTerm.desc(t.createdAt)]))
+        .get();
+  }
+
+  Future<void> removeAttachment(int id) async {
+    await (_db.delete(_db.attachments)..where((t) => t.id.equals(id))).go();
   }
 }

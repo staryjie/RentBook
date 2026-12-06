@@ -21,6 +21,21 @@ import '../domain/export_builder.dart';
 // 注：_$AppDatabase 等生成类定义在 app_database.g.dart（app_database.dart 的 part），
 // import 'app_database.dart' 即可引用；AppDatabase 继承它，表访问器直接可用。
 
+/// 分享选项（原型 sh-share 的四个开关）
+class ShareOptions {
+  const ShareOptions({
+    this.includeSplits = true,
+    this.includePhotos = false,
+    this.includeAdjustments = true,
+    this.roommateVersion = false,
+  });
+
+  final bool includeSplits;
+  final bool includePhotos;
+  final bool includeAdjustments;
+  final bool roommateVersion;
+}
+
 /// 导出/备份服务
 class ExportService {
   ExportService(this._db, {String? Function()? tempDirResolver})
@@ -95,8 +110,14 @@ class ExportService {
   // ============ 月账单分享 ============
 
   /// 单期账单 → 分享文本
-  Future<String> monthlyBillText(BillView view,
-      {List<SplitLine> splits = const []}) async {
+  ///
+  /// [billId] 为账单主键；[options] 控制分摊/照片/调整/室友版开关。
+  /// 兼容旧调用：如传入 BillView 会由 Dart 静态类型拒绝，请改用 billId。
+  Future<String> monthlyBillText(int billId,
+      {ShareOptions options = const ShareOptions()}) async {
+    final view = await _billView(billId);
+    if (view == null) throw ArgumentError('账单不存在：$billId');
+    final splits = options.includeSplits ? await _splitLines(billId) : <SplitLine>[];
     final meters = await _db.billMetersForText(view);
     final lines = <({String label, double usage, String unit, double unitPrice, int cents})>[];
     for (final m in meters) {
@@ -111,8 +132,17 @@ class ExportService {
         cents: isWater ? view.bill.waterCents : view.bill.elecCents,
       ));
     }
+    final photos = options.includePhotos ? await monthlyBillPhotoPaths(billId) : <String>[];
+    final note = options.roommateVersion
+        ? null
+        : [
+            view.bill.note,
+            if (photos.isNotEmpty) '附抄表照片 ${photos.length} 张',
+          ].whereType<String>().join('\n').trim();
+    final hiddenAdjust = options.includeAdjustments ? 0 : view.bill.adjustCents;
     return buildMonthlyBillText((
-      contractTitle: view.contractTitle,
+      contractTitle:
+          options.roommateVersion ? '合租分摊月账单' : view.contractTitle,
       periodStart: view.periodStart,
       periodEnd: view.periodEnd,
       dueDate: view.dueDate,
@@ -120,13 +150,72 @@ class ExportService {
       waterCents: view.bill.waterCents,
       elecCents: view.bill.elecCents,
       fixedCents: view.bill.fixedCents,
-      adjustCents: view.bill.adjustCents,
-      totalCents: view.bill.totalCents,
+      adjustCents: view.bill.adjustCents - hiddenAdjust,
+      totalCents: view.bill.totalCents - hiddenAdjust,
       statusLabel: view.displayStatus.name,
       meterLines: lines,
       splits: splits,
-      note: view.bill.note,
+      note: (note ?? '').isEmpty ? null : note,
     ));
+  }
+
+  /// 账单详情视图（供分享文本生成）
+  Future<BillView?> _billView(int billId) async {
+    final row = await (_db.select(_db.bills).join([
+      innerJoin(_db.billingPeriods,
+          _db.billingPeriods.id.equalsExp(_db.bills.periodId)),
+      innerJoin(_db.contracts, _db.contracts.id.equalsExp(_db.bills.contractId)),
+    ])..where(_db.bills.id.equals(billId)))
+        .getSingleOrNull();
+    if (row == null) return null;
+    final bill = row.readTable(_db.bills);
+    final period = row.readTable(_db.billingPeriods);
+    final contract = row.readTable(_db.contracts);
+    return BillView(
+      bill: bill,
+      periodStart: period.periodStart,
+      periodEnd: period.periodEnd,
+      dueDate: period.dueDate,
+      contractTitle: contract.title,
+    );
+  }
+
+  /// 账单分摊行（join 室友名，按金额降序）
+  Future<List<SplitLine>> _splitLines(int billId) async {
+    final query = _db.select(_db.billSplits).join([
+      innerJoin(_db.roommates,
+          _db.roommates.id.equalsExp(_db.billSplits.roommateId)),
+    ])
+      ..where(_db.billSplits.billId.equals(billId))
+      ..orderBy([OrderingTerm.desc(_db.billSplits.amountCents)]);
+    final rows = await query.get();
+    return rows.map((r) {
+      final split = r.readTable(_db.billSplits);
+      return (
+        roommateName: r.readTable(_db.roommates).name,
+        kindLabel: split.kind == SplitKind.water ? '水费' : '电费',
+        amountCents: split.amountCents,
+      );
+    }).toList();
+  }
+
+  /// 该账单关联的读数照片路径（供 sh-share「含抄表照片」选项）
+  Future<List<String>> monthlyBillPhotoPaths(int billId) async {
+    final view = await _billView(billId);
+    if (view == null) return <String>[];
+    final rows = await (_db.select(_db.meterEvents).join([
+      innerJoin(_db.meterPhotos,
+          _db.meterPhotos.meterEventId.equalsExp(_db.meterEvents.id)),
+    ])
+          ..where(_db.meterEvents.contractId.equals(view.bill.contractId) &
+              _db.meterEvents.readingDate
+                  .isBetweenValues(view.periodStart, view.periodEnd))
+          ..orderBy([OrderingTerm.asc(_db.meterPhotos.createdAt)]))
+        .get();
+    return rows
+        .map((r) => r.readTable(_db.meterPhotos).filePath)
+        .where((p) => p.isNotEmpty)
+        .toList();
   }
 
   /// 账期起点日生效的单价（元/单位；无价格史返回 0）
@@ -157,7 +246,7 @@ class ExportService {
 
   // ============ JSON 全量备份 ============
 
-  /// 12 表全量 → JSON 文件，返回路径
+  /// 13 表全量 → JSON 文件，返回路径
   Future<String> exportBackup() async {
     final tables = <String, List<Map<String, Object?>>>{};
     Future<void> dump(TableInfo table, String name) async {
@@ -178,6 +267,7 @@ class ExportService {
     await dump(_db.bills, 'bills');
     await dump(_db.billSplits, 'bill_splits');
     await dump(_db.attachments, 'attachments');
+    await dump(_db.paymentDayHistory, 'payment_day_history');
     await dump(_db.appSettings, 'app_settings');
 
     final payload = BackupPayload(
@@ -222,7 +312,8 @@ class ExportService {
       for (final name in [
         'bill_splits', 'bills', 'billing_periods', 'meter_photos',
         'meter_events', 'split_rules', 'roommates', 'fixed_fees',
-        'price_history', 'attachments', 'contracts', 'app_settings',
+        'price_history', 'attachments', 'payment_day_history', 'contracts',
+        'app_settings',
       ]) {
         final t = _tableByName(name);
         if (t != null) await t.deleteAll();
@@ -231,7 +322,8 @@ class ExportService {
       for (final name in [
         'contracts', 'price_history', 'fixed_fees', 'roommates',
         'split_rules', 'meter_events', 'meter_photos', 'billing_periods',
-        'bills', 'bill_splits', 'attachments', 'app_settings',
+        'bills', 'bill_splits', 'attachments', 'payment_day_history',
+        'app_settings',
       ]) {
         final t = _tableByName(name);
         final rows = tables[name];
@@ -281,6 +373,7 @@ class ExportService {
         'bills' => _db.bills,
         'bill_splits' => _db.billSplits,
         'attachments' => _db.attachments,
+        'payment_day_history' => _db.paymentDayHistory,
         'app_settings' => _db.appSettings,
         _ => null,
       };

@@ -58,6 +58,15 @@ class $ContractsTable extends Contracts
       type: DriftSqlType.int,
       requiredDuringInsert: false,
       defaultValue: const Constant(15));
+  static const VerificationMeta _rentModeMeta =
+      const VerificationMeta('rentMode');
+  @override
+  late final GeneratedColumnWithTypeConverter<RentMode, String> rentMode =
+      GeneratedColumn<String>('rent_mode', aliasedName, false,
+              type: DriftSqlType.string,
+              requiredDuringInsert: false,
+              defaultValue: const Constant('shared'))
+          .withConverter<RentMode>($ContractsTable.$converterrentMode);
   static const VerificationMeta _depositCentsMeta =
       const VerificationMeta('depositCents');
   @override
@@ -66,6 +75,12 @@ class $ContractsTable extends Contracts
       type: DriftSqlType.int,
       requiredDuringInsert: false,
       defaultValue: const Constant(0));
+  static const VerificationMeta _depositPaidDateMeta =
+      const VerificationMeta('depositPaidDate');
+  @override
+  late final GeneratedColumn<DateTime> depositPaidDate =
+      GeneratedColumn<DateTime>('deposit_paid_date', aliasedName, true,
+          type: DriftSqlType.dateTime, requiredDuringInsert: false);
   static const VerificationMeta _depositStatusMeta =
       const VerificationMeta('depositStatus');
   @override
@@ -117,7 +132,9 @@ class $ContractsTable extends Contracts
         startDate,
         endDate,
         paymentDay,
+        rentMode,
         depositCents,
+        depositPaidDate,
         depositStatus,
         depositReturnedCents,
         depositNote,
@@ -174,11 +191,18 @@ class $ContractsTable extends Contracts
           paymentDay.isAcceptableOrUnknown(
               data['payment_day']!, _paymentDayMeta));
     }
+    context.handle(_rentModeMeta, const VerificationResult.success());
     if (data.containsKey('deposit_cents')) {
       context.handle(
           _depositCentsMeta,
           depositCents.isAcceptableOrUnknown(
               data['deposit_cents']!, _depositCentsMeta));
+    }
+    if (data.containsKey('deposit_paid_date')) {
+      context.handle(
+          _depositPaidDateMeta,
+          depositPaidDate.isAcceptableOrUnknown(
+              data['deposit_paid_date']!, _depositPaidDateMeta));
     }
     context.handle(_depositStatusMeta, const VerificationResult.success());
     if (data.containsKey('deposit_returned_cents')) {
@@ -225,8 +249,13 @@ class $ContractsTable extends Contracts
           .read(DriftSqlType.dateTime, data['${effectivePrefix}end_date'])!,
       paymentDay: attachedDatabase.typeMapping
           .read(DriftSqlType.int, data['${effectivePrefix}payment_day'])!,
+      rentMode: $ContractsTable.$converterrentMode.fromSql(attachedDatabase
+          .typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}rent_mode'])!),
       depositCents: attachedDatabase.typeMapping
           .read(DriftSqlType.int, data['${effectivePrefix}deposit_cents'])!,
+      depositPaidDate: attachedDatabase.typeMapping.read(
+          DriftSqlType.dateTime, data['${effectivePrefix}deposit_paid_date']),
       depositStatus: $ContractsTable.$converterdepositStatus.fromSql(
           attachedDatabase.typeMapping.read(
               DriftSqlType.string, data['${effectivePrefix}deposit_status'])!),
@@ -249,6 +278,8 @@ class $ContractsTable extends Contracts
     return $ContractsTable(attachedDatabase, alias);
   }
 
+  static JsonTypeConverter2<RentMode, String, String> $converterrentMode =
+      const EnumNameConverter<RentMode>(RentMode.values);
   static JsonTypeConverter2<DepositStatus, String, String>
       $converterdepositStatus =
       const EnumNameConverter<DepositStatus>(DepositStatus.values);
@@ -264,7 +295,9 @@ class ContractRow extends DataClass implements Insertable<ContractRow> {
   final DateTime startDate;
   final DateTime endDate;
   final int paymentDay;
+  final RentMode rentMode;
   final int depositCents;
+  final DateTime? depositPaidDate;
   final DepositStatus depositStatus;
   final int? depositReturnedCents;
   final String? depositNote;
@@ -279,7 +312,9 @@ class ContractRow extends DataClass implements Insertable<ContractRow> {
       required this.startDate,
       required this.endDate,
       required this.paymentDay,
+      required this.rentMode,
       required this.depositCents,
+      this.depositPaidDate,
       required this.depositStatus,
       this.depositReturnedCents,
       this.depositNote,
@@ -298,7 +333,14 @@ class ContractRow extends DataClass implements Insertable<ContractRow> {
     map['start_date'] = Variable<DateTime>(startDate);
     map['end_date'] = Variable<DateTime>(endDate);
     map['payment_day'] = Variable<int>(paymentDay);
+    {
+      map['rent_mode'] =
+          Variable<String>($ContractsTable.$converterrentMode.toSql(rentMode));
+    }
     map['deposit_cents'] = Variable<int>(depositCents);
+    if (!nullToAbsent || depositPaidDate != null) {
+      map['deposit_paid_date'] = Variable<DateTime>(depositPaidDate);
+    }
     {
       map['deposit_status'] = Variable<String>(
           $ContractsTable.$converterdepositStatus.toSql(depositStatus));
@@ -331,7 +373,11 @@ class ContractRow extends DataClass implements Insertable<ContractRow> {
       startDate: Value(startDate),
       endDate: Value(endDate),
       paymentDay: Value(paymentDay),
+      rentMode: Value(rentMode),
       depositCents: Value(depositCents),
+      depositPaidDate: depositPaidDate == null && nullToAbsent
+          ? const Value.absent()
+          : Value(depositPaidDate),
       depositStatus: Value(depositStatus),
       depositReturnedCents: depositReturnedCents == null && nullToAbsent
           ? const Value.absent()
@@ -356,7 +402,10 @@ class ContractRow extends DataClass implements Insertable<ContractRow> {
       startDate: serializer.fromJson<DateTime>(json['startDate']),
       endDate: serializer.fromJson<DateTime>(json['endDate']),
       paymentDay: serializer.fromJson<int>(json['paymentDay']),
+      rentMode: $ContractsTable.$converterrentMode
+          .fromJson(serializer.fromJson<String>(json['rentMode'])),
       depositCents: serializer.fromJson<int>(json['depositCents']),
+      depositPaidDate: serializer.fromJson<DateTime?>(json['depositPaidDate']),
       depositStatus: $ContractsTable.$converterdepositStatus
           .fromJson(serializer.fromJson<String>(json['depositStatus'])),
       depositReturnedCents:
@@ -379,7 +428,10 @@ class ContractRow extends DataClass implements Insertable<ContractRow> {
       'startDate': serializer.toJson<DateTime>(startDate),
       'endDate': serializer.toJson<DateTime>(endDate),
       'paymentDay': serializer.toJson<int>(paymentDay),
+      'rentMode': serializer
+          .toJson<String>($ContractsTable.$converterrentMode.toJson(rentMode)),
       'depositCents': serializer.toJson<int>(depositCents),
+      'depositPaidDate': serializer.toJson<DateTime?>(depositPaidDate),
       'depositStatus': serializer.toJson<String>(
           $ContractsTable.$converterdepositStatus.toJson(depositStatus)),
       'depositReturnedCents': serializer.toJson<int?>(depositReturnedCents),
@@ -399,7 +451,9 @@ class ContractRow extends DataClass implements Insertable<ContractRow> {
           DateTime? startDate,
           DateTime? endDate,
           int? paymentDay,
+          RentMode? rentMode,
           int? depositCents,
+          Value<DateTime?> depositPaidDate = const Value.absent(),
           DepositStatus? depositStatus,
           Value<int?> depositReturnedCents = const Value.absent(),
           Value<String?> depositNote = const Value.absent(),
@@ -414,7 +468,11 @@ class ContractRow extends DataClass implements Insertable<ContractRow> {
         startDate: startDate ?? this.startDate,
         endDate: endDate ?? this.endDate,
         paymentDay: paymentDay ?? this.paymentDay,
+        rentMode: rentMode ?? this.rentMode,
         depositCents: depositCents ?? this.depositCents,
+        depositPaidDate: depositPaidDate.present
+            ? depositPaidDate.value
+            : this.depositPaidDate,
         depositStatus: depositStatus ?? this.depositStatus,
         depositReturnedCents: depositReturnedCents.present
             ? depositReturnedCents.value
@@ -436,9 +494,13 @@ class ContractRow extends DataClass implements Insertable<ContractRow> {
       endDate: data.endDate.present ? data.endDate.value : this.endDate,
       paymentDay:
           data.paymentDay.present ? data.paymentDay.value : this.paymentDay,
+      rentMode: data.rentMode.present ? data.rentMode.value : this.rentMode,
       depositCents: data.depositCents.present
           ? data.depositCents.value
           : this.depositCents,
+      depositPaidDate: data.depositPaidDate.present
+          ? data.depositPaidDate.value
+          : this.depositPaidDate,
       depositStatus: data.depositStatus.present
           ? data.depositStatus.value
           : this.depositStatus,
@@ -463,7 +525,9 @@ class ContractRow extends DataClass implements Insertable<ContractRow> {
           ..write('startDate: $startDate, ')
           ..write('endDate: $endDate, ')
           ..write('paymentDay: $paymentDay, ')
+          ..write('rentMode: $rentMode, ')
           ..write('depositCents: $depositCents, ')
+          ..write('depositPaidDate: $depositPaidDate, ')
           ..write('depositStatus: $depositStatus, ')
           ..write('depositReturnedCents: $depositReturnedCents, ')
           ..write('depositNote: $depositNote, ')
@@ -483,7 +547,9 @@ class ContractRow extends DataClass implements Insertable<ContractRow> {
       startDate,
       endDate,
       paymentDay,
+      rentMode,
       depositCents,
+      depositPaidDate,
       depositStatus,
       depositReturnedCents,
       depositNote,
@@ -501,7 +567,9 @@ class ContractRow extends DataClass implements Insertable<ContractRow> {
           other.startDate == this.startDate &&
           other.endDate == this.endDate &&
           other.paymentDay == this.paymentDay &&
+          other.rentMode == this.rentMode &&
           other.depositCents == this.depositCents &&
+          other.depositPaidDate == this.depositPaidDate &&
           other.depositStatus == this.depositStatus &&
           other.depositReturnedCents == this.depositReturnedCents &&
           other.depositNote == this.depositNote &&
@@ -518,7 +586,9 @@ class ContractsCompanion extends UpdateCompanion<ContractRow> {
   final Value<DateTime> startDate;
   final Value<DateTime> endDate;
   final Value<int> paymentDay;
+  final Value<RentMode> rentMode;
   final Value<int> depositCents;
+  final Value<DateTime?> depositPaidDate;
   final Value<DepositStatus> depositStatus;
   final Value<int?> depositReturnedCents;
   final Value<String?> depositNote;
@@ -533,7 +603,9 @@ class ContractsCompanion extends UpdateCompanion<ContractRow> {
     this.startDate = const Value.absent(),
     this.endDate = const Value.absent(),
     this.paymentDay = const Value.absent(),
+    this.rentMode = const Value.absent(),
     this.depositCents = const Value.absent(),
+    this.depositPaidDate = const Value.absent(),
     this.depositStatus = const Value.absent(),
     this.depositReturnedCents = const Value.absent(),
     this.depositNote = const Value.absent(),
@@ -549,7 +621,9 @@ class ContractsCompanion extends UpdateCompanion<ContractRow> {
     required DateTime startDate,
     required DateTime endDate,
     this.paymentDay = const Value.absent(),
+    this.rentMode = const Value.absent(),
     this.depositCents = const Value.absent(),
+    this.depositPaidDate = const Value.absent(),
     this.depositStatus = const Value.absent(),
     this.depositReturnedCents = const Value.absent(),
     this.depositNote = const Value.absent(),
@@ -569,7 +643,9 @@ class ContractsCompanion extends UpdateCompanion<ContractRow> {
     Expression<DateTime>? startDate,
     Expression<DateTime>? endDate,
     Expression<int>? paymentDay,
+    Expression<String>? rentMode,
     Expression<int>? depositCents,
+    Expression<DateTime>? depositPaidDate,
     Expression<String>? depositStatus,
     Expression<int>? depositReturnedCents,
     Expression<String>? depositNote,
@@ -585,7 +661,9 @@ class ContractsCompanion extends UpdateCompanion<ContractRow> {
       if (startDate != null) 'start_date': startDate,
       if (endDate != null) 'end_date': endDate,
       if (paymentDay != null) 'payment_day': paymentDay,
+      if (rentMode != null) 'rent_mode': rentMode,
       if (depositCents != null) 'deposit_cents': depositCents,
+      if (depositPaidDate != null) 'deposit_paid_date': depositPaidDate,
       if (depositStatus != null) 'deposit_status': depositStatus,
       if (depositReturnedCents != null)
         'deposit_returned_cents': depositReturnedCents,
@@ -604,7 +682,9 @@ class ContractsCompanion extends UpdateCompanion<ContractRow> {
       Value<DateTime>? startDate,
       Value<DateTime>? endDate,
       Value<int>? paymentDay,
+      Value<RentMode>? rentMode,
       Value<int>? depositCents,
+      Value<DateTime?>? depositPaidDate,
       Value<DepositStatus>? depositStatus,
       Value<int?>? depositReturnedCents,
       Value<String?>? depositNote,
@@ -619,7 +699,9 @@ class ContractsCompanion extends UpdateCompanion<ContractRow> {
       startDate: startDate ?? this.startDate,
       endDate: endDate ?? this.endDate,
       paymentDay: paymentDay ?? this.paymentDay,
+      rentMode: rentMode ?? this.rentMode,
       depositCents: depositCents ?? this.depositCents,
+      depositPaidDate: depositPaidDate ?? this.depositPaidDate,
       depositStatus: depositStatus ?? this.depositStatus,
       depositReturnedCents: depositReturnedCents ?? this.depositReturnedCents,
       depositNote: depositNote ?? this.depositNote,
@@ -653,8 +735,15 @@ class ContractsCompanion extends UpdateCompanion<ContractRow> {
     if (paymentDay.present) {
       map['payment_day'] = Variable<int>(paymentDay.value);
     }
+    if (rentMode.present) {
+      map['rent_mode'] = Variable<String>(
+          $ContractsTable.$converterrentMode.toSql(rentMode.value));
+    }
     if (depositCents.present) {
       map['deposit_cents'] = Variable<int>(depositCents.value);
+    }
+    if (depositPaidDate.present) {
+      map['deposit_paid_date'] = Variable<DateTime>(depositPaidDate.value);
     }
     if (depositStatus.present) {
       map['deposit_status'] = Variable<String>(
@@ -689,12 +778,329 @@ class ContractsCompanion extends UpdateCompanion<ContractRow> {
           ..write('startDate: $startDate, ')
           ..write('endDate: $endDate, ')
           ..write('paymentDay: $paymentDay, ')
+          ..write('rentMode: $rentMode, ')
           ..write('depositCents: $depositCents, ')
+          ..write('depositPaidDate: $depositPaidDate, ')
           ..write('depositStatus: $depositStatus, ')
           ..write('depositReturnedCents: $depositReturnedCents, ')
           ..write('depositNote: $depositNote, ')
           ..write('status: $status, ')
           ..write('note: $note, ')
+          ..write('createdAt: $createdAt')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $PaymentDayHistoryTable extends PaymentDayHistory
+    with TableInfo<$PaymentDayHistoryTable, PaymentDayHistoryData> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $PaymentDayHistoryTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<int> id = GeneratedColumn<int>(
+      'id', aliasedName, false,
+      hasAutoIncrement: true,
+      type: DriftSqlType.int,
+      requiredDuringInsert: false,
+      defaultConstraints:
+          GeneratedColumn.constraintIsAlways('PRIMARY KEY AUTOINCREMENT'));
+  static const VerificationMeta _contractIdMeta =
+      const VerificationMeta('contractId');
+  @override
+  late final GeneratedColumn<int> contractId = GeneratedColumn<int>(
+      'contract_id', aliasedName, false,
+      type: DriftSqlType.int,
+      requiredDuringInsert: true,
+      defaultConstraints:
+          GeneratedColumn.constraintIsAlways('REFERENCES contracts (id)'));
+  static const VerificationMeta _paymentDayMeta =
+      const VerificationMeta('paymentDay');
+  @override
+  late final GeneratedColumn<int> paymentDay = GeneratedColumn<int>(
+      'payment_day', aliasedName, false,
+      type: DriftSqlType.int, requiredDuringInsert: true);
+  static const VerificationMeta _effectiveFromMeta =
+      const VerificationMeta('effectiveFrom');
+  @override
+  late final GeneratedColumn<DateTime> effectiveFrom =
+      GeneratedColumn<DateTime>('effective_from', aliasedName, false,
+          type: DriftSqlType.dateTime, requiredDuringInsert: true);
+  static const VerificationMeta _createdAtMeta =
+      const VerificationMeta('createdAt');
+  @override
+  late final GeneratedColumn<DateTime> createdAt = GeneratedColumn<DateTime>(
+      'created_at', aliasedName, false,
+      type: DriftSqlType.dateTime,
+      requiredDuringInsert: false,
+      defaultValue: currentDateAndTime);
+  @override
+  List<GeneratedColumn> get $columns =>
+      [id, contractId, paymentDay, effectiveFrom, createdAt];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'payment_day_history';
+  @override
+  VerificationContext validateIntegrity(
+      Insertable<PaymentDayHistoryData> instance,
+      {bool isInserting = false}) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    }
+    if (data.containsKey('contract_id')) {
+      context.handle(
+          _contractIdMeta,
+          contractId.isAcceptableOrUnknown(
+              data['contract_id']!, _contractIdMeta));
+    } else if (isInserting) {
+      context.missing(_contractIdMeta);
+    }
+    if (data.containsKey('payment_day')) {
+      context.handle(
+          _paymentDayMeta,
+          paymentDay.isAcceptableOrUnknown(
+              data['payment_day']!, _paymentDayMeta));
+    } else if (isInserting) {
+      context.missing(_paymentDayMeta);
+    }
+    if (data.containsKey('effective_from')) {
+      context.handle(
+          _effectiveFromMeta,
+          effectiveFrom.isAcceptableOrUnknown(
+              data['effective_from']!, _effectiveFromMeta));
+    } else if (isInserting) {
+      context.missing(_effectiveFromMeta);
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(_createdAtMeta,
+          createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta));
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  PaymentDayHistoryData map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return PaymentDayHistoryData(
+      id: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}id'])!,
+      contractId: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}contract_id'])!,
+      paymentDay: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}payment_day'])!,
+      effectiveFrom: attachedDatabase.typeMapping.read(
+          DriftSqlType.dateTime, data['${effectivePrefix}effective_from'])!,
+      createdAt: attachedDatabase.typeMapping
+          .read(DriftSqlType.dateTime, data['${effectivePrefix}created_at'])!,
+    );
+  }
+
+  @override
+  $PaymentDayHistoryTable createAlias(String alias) {
+    return $PaymentDayHistoryTable(attachedDatabase, alias);
+  }
+}
+
+class PaymentDayHistoryData extends DataClass
+    implements Insertable<PaymentDayHistoryData> {
+  final int id;
+  final int contractId;
+  final int paymentDay;
+  final DateTime effectiveFrom;
+  final DateTime createdAt;
+  const PaymentDayHistoryData(
+      {required this.id,
+      required this.contractId,
+      required this.paymentDay,
+      required this.effectiveFrom,
+      required this.createdAt});
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<int>(id);
+    map['contract_id'] = Variable<int>(contractId);
+    map['payment_day'] = Variable<int>(paymentDay);
+    map['effective_from'] = Variable<DateTime>(effectiveFrom);
+    map['created_at'] = Variable<DateTime>(createdAt);
+    return map;
+  }
+
+  PaymentDayHistoryCompanion toCompanion(bool nullToAbsent) {
+    return PaymentDayHistoryCompanion(
+      id: Value(id),
+      contractId: Value(contractId),
+      paymentDay: Value(paymentDay),
+      effectiveFrom: Value(effectiveFrom),
+      createdAt: Value(createdAt),
+    );
+  }
+
+  factory PaymentDayHistoryData.fromJson(Map<String, dynamic> json,
+      {ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return PaymentDayHistoryData(
+      id: serializer.fromJson<int>(json['id']),
+      contractId: serializer.fromJson<int>(json['contractId']),
+      paymentDay: serializer.fromJson<int>(json['paymentDay']),
+      effectiveFrom: serializer.fromJson<DateTime>(json['effectiveFrom']),
+      createdAt: serializer.fromJson<DateTime>(json['createdAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<int>(id),
+      'contractId': serializer.toJson<int>(contractId),
+      'paymentDay': serializer.toJson<int>(paymentDay),
+      'effectiveFrom': serializer.toJson<DateTime>(effectiveFrom),
+      'createdAt': serializer.toJson<DateTime>(createdAt),
+    };
+  }
+
+  PaymentDayHistoryData copyWith(
+          {int? id,
+          int? contractId,
+          int? paymentDay,
+          DateTime? effectiveFrom,
+          DateTime? createdAt}) =>
+      PaymentDayHistoryData(
+        id: id ?? this.id,
+        contractId: contractId ?? this.contractId,
+        paymentDay: paymentDay ?? this.paymentDay,
+        effectiveFrom: effectiveFrom ?? this.effectiveFrom,
+        createdAt: createdAt ?? this.createdAt,
+      );
+  PaymentDayHistoryData copyWithCompanion(PaymentDayHistoryCompanion data) {
+    return PaymentDayHistoryData(
+      id: data.id.present ? data.id.value : this.id,
+      contractId:
+          data.contractId.present ? data.contractId.value : this.contractId,
+      paymentDay:
+          data.paymentDay.present ? data.paymentDay.value : this.paymentDay,
+      effectiveFrom: data.effectiveFrom.present
+          ? data.effectiveFrom.value
+          : this.effectiveFrom,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('PaymentDayHistoryData(')
+          ..write('id: $id, ')
+          ..write('contractId: $contractId, ')
+          ..write('paymentDay: $paymentDay, ')
+          ..write('effectiveFrom: $effectiveFrom, ')
+          ..write('createdAt: $createdAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode =>
+      Object.hash(id, contractId, paymentDay, effectiveFrom, createdAt);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is PaymentDayHistoryData &&
+          other.id == this.id &&
+          other.contractId == this.contractId &&
+          other.paymentDay == this.paymentDay &&
+          other.effectiveFrom == this.effectiveFrom &&
+          other.createdAt == this.createdAt);
+}
+
+class PaymentDayHistoryCompanion
+    extends UpdateCompanion<PaymentDayHistoryData> {
+  final Value<int> id;
+  final Value<int> contractId;
+  final Value<int> paymentDay;
+  final Value<DateTime> effectiveFrom;
+  final Value<DateTime> createdAt;
+  const PaymentDayHistoryCompanion({
+    this.id = const Value.absent(),
+    this.contractId = const Value.absent(),
+    this.paymentDay = const Value.absent(),
+    this.effectiveFrom = const Value.absent(),
+    this.createdAt = const Value.absent(),
+  });
+  PaymentDayHistoryCompanion.insert({
+    this.id = const Value.absent(),
+    required int contractId,
+    required int paymentDay,
+    required DateTime effectiveFrom,
+    this.createdAt = const Value.absent(),
+  })  : contractId = Value(contractId),
+        paymentDay = Value(paymentDay),
+        effectiveFrom = Value(effectiveFrom);
+  static Insertable<PaymentDayHistoryData> custom({
+    Expression<int>? id,
+    Expression<int>? contractId,
+    Expression<int>? paymentDay,
+    Expression<DateTime>? effectiveFrom,
+    Expression<DateTime>? createdAt,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (contractId != null) 'contract_id': contractId,
+      if (paymentDay != null) 'payment_day': paymentDay,
+      if (effectiveFrom != null) 'effective_from': effectiveFrom,
+      if (createdAt != null) 'created_at': createdAt,
+    });
+  }
+
+  PaymentDayHistoryCompanion copyWith(
+      {Value<int>? id,
+      Value<int>? contractId,
+      Value<int>? paymentDay,
+      Value<DateTime>? effectiveFrom,
+      Value<DateTime>? createdAt}) {
+    return PaymentDayHistoryCompanion(
+      id: id ?? this.id,
+      contractId: contractId ?? this.contractId,
+      paymentDay: paymentDay ?? this.paymentDay,
+      effectiveFrom: effectiveFrom ?? this.effectiveFrom,
+      createdAt: createdAt ?? this.createdAt,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<int>(id.value);
+    }
+    if (contractId.present) {
+      map['contract_id'] = Variable<int>(contractId.value);
+    }
+    if (paymentDay.present) {
+      map['payment_day'] = Variable<int>(paymentDay.value);
+    }
+    if (effectiveFrom.present) {
+      map['effective_from'] = Variable<DateTime>(effectiveFrom.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<DateTime>(createdAt.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('PaymentDayHistoryCompanion(')
+          ..write('id: $id, ')
+          ..write('contractId: $contractId, ')
+          ..write('paymentDay: $paymentDay, ')
+          ..write('effectiveFrom: $effectiveFrom, ')
           ..write('createdAt: $createdAt')
           ..write(')'))
         .toString();
@@ -5040,6 +5446,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
   late final $ContractsTable contracts = $ContractsTable(this);
+  late final $PaymentDayHistoryTable paymentDayHistory =
+      $PaymentDayHistoryTable(this);
   late final $PriceHistoryTable priceHistory = $PriceHistoryTable(this);
   late final $FixedFeesTable fixedFees = $FixedFeesTable(this);
   late final $RoommatesTable roommates = $RoommatesTable(this);
@@ -5057,6 +5465,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   @override
   List<DatabaseSchemaEntity> get allSchemaEntities => [
         contracts,
+        paymentDayHistory,
         priceHistory,
         fixedFees,
         roommates,
@@ -5079,7 +5488,9 @@ typedef $$ContractsTableCreateCompanionBuilder = ContractsCompanion Function({
   required DateTime startDate,
   required DateTime endDate,
   Value<int> paymentDay,
+  Value<RentMode> rentMode,
   Value<int> depositCents,
+  Value<DateTime?> depositPaidDate,
   Value<DepositStatus> depositStatus,
   Value<int?> depositReturnedCents,
   Value<String?> depositNote,
@@ -5095,7 +5506,9 @@ typedef $$ContractsTableUpdateCompanionBuilder = ContractsCompanion Function({
   Value<DateTime> startDate,
   Value<DateTime> endDate,
   Value<int> paymentDay,
+  Value<RentMode> rentMode,
   Value<int> depositCents,
+  Value<DateTime?> depositPaidDate,
   Value<DepositStatus> depositStatus,
   Value<int?> depositReturnedCents,
   Value<String?> depositNote,
@@ -5107,6 +5520,24 @@ typedef $$ContractsTableUpdateCompanionBuilder = ContractsCompanion Function({
 final class $$ContractsTableReferences
     extends BaseReferences<_$AppDatabase, $ContractsTable, ContractRow> {
   $$ContractsTableReferences(super.$_db, super.$_table, super.$_typedResult);
+
+  static MultiTypedResultKey<$PaymentDayHistoryTable,
+      List<PaymentDayHistoryData>> _paymentDayHistoryRefsTable(
+          _$AppDatabase db) =>
+      MultiTypedResultKey.fromTable(db.paymentDayHistory,
+          aliasName: $_aliasNameGenerator(
+              db.contracts.id, db.paymentDayHistory.contractId));
+
+  $$PaymentDayHistoryTableProcessedTableManager get paymentDayHistoryRefs {
+    final manager =
+        $$PaymentDayHistoryTableTableManager($_db, $_db.paymentDayHistory)
+            .filter((f) => f.contractId.id($_item.id));
+
+    final cache =
+        $_typedResult.readTableOrNull(_paymentDayHistoryRefsTable($_db));
+    return ProcessedTableManager(
+        manager.$state.copyWith(prefetchedData: cache));
+  }
 
   static MultiTypedResultKey<$PriceHistoryTable, List<PriceHistoryData>>
       _priceHistoryRefsTable(_$AppDatabase db) =>
@@ -5260,8 +5691,17 @@ class $$ContractsTableFilterComposer
   ColumnFilters<int> get paymentDay => $composableBuilder(
       column: $table.paymentDay, builder: (column) => ColumnFilters(column));
 
+  ColumnWithTypeConverterFilters<RentMode, RentMode, String> get rentMode =>
+      $composableBuilder(
+          column: $table.rentMode,
+          builder: (column) => ColumnWithTypeConverterFilters(column));
+
   ColumnFilters<int> get depositCents => $composableBuilder(
       column: $table.depositCents, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<DateTime> get depositPaidDate => $composableBuilder(
+      column: $table.depositPaidDate,
+      builder: (column) => ColumnFilters(column));
 
   ColumnWithTypeConverterFilters<DepositStatus, DepositStatus, String>
       get depositStatus => $composableBuilder(
@@ -5285,6 +5725,27 @@ class $$ContractsTableFilterComposer
 
   ColumnFilters<DateTime> get createdAt => $composableBuilder(
       column: $table.createdAt, builder: (column) => ColumnFilters(column));
+
+  Expression<bool> paymentDayHistoryRefs(
+      Expression<bool> Function($$PaymentDayHistoryTableFilterComposer f) f) {
+    final $$PaymentDayHistoryTableFilterComposer composer = $composerBuilder(
+        composer: this,
+        getCurrentColumn: (t) => t.id,
+        referencedTable: $db.paymentDayHistory,
+        getReferencedColumn: (t) => t.contractId,
+        builder: (joinBuilder,
+                {$addJoinBuilderToRootComposer,
+                $removeJoinBuilderFromRootComposer}) =>
+            $$PaymentDayHistoryTableFilterComposer(
+              $db: $db,
+              $table: $db.paymentDayHistory,
+              $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+              joinBuilder: joinBuilder,
+              $removeJoinBuilderFromRootComposer:
+                  $removeJoinBuilderFromRootComposer,
+            ));
+    return f(composer);
+  }
 
   Expression<bool> priceHistoryRefs(
       Expression<bool> Function($$PriceHistoryTableFilterComposer f) f) {
@@ -5486,8 +5947,15 @@ class $$ContractsTableOrderingComposer
   ColumnOrderings<int> get paymentDay => $composableBuilder(
       column: $table.paymentDay, builder: (column) => ColumnOrderings(column));
 
+  ColumnOrderings<String> get rentMode => $composableBuilder(
+      column: $table.rentMode, builder: (column) => ColumnOrderings(column));
+
   ColumnOrderings<int> get depositCents => $composableBuilder(
       column: $table.depositCents,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<DateTime> get depositPaidDate => $composableBuilder(
+      column: $table.depositPaidDate,
       builder: (column) => ColumnOrderings(column));
 
   ColumnOrderings<String> get depositStatus => $composableBuilder(
@@ -5541,8 +6009,14 @@ class $$ContractsTableAnnotationComposer
   GeneratedColumn<int> get paymentDay => $composableBuilder(
       column: $table.paymentDay, builder: (column) => column);
 
+  GeneratedColumnWithTypeConverter<RentMode, String> get rentMode =>
+      $composableBuilder(column: $table.rentMode, builder: (column) => column);
+
   GeneratedColumn<int> get depositCents => $composableBuilder(
       column: $table.depositCents, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get depositPaidDate => $composableBuilder(
+      column: $table.depositPaidDate, builder: (column) => column);
 
   GeneratedColumnWithTypeConverter<DepositStatus, String> get depositStatus =>
       $composableBuilder(
@@ -5562,6 +6036,28 @@ class $$ContractsTableAnnotationComposer
 
   GeneratedColumn<DateTime> get createdAt =>
       $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  Expression<T> paymentDayHistoryRefs<T extends Object>(
+      Expression<T> Function($$PaymentDayHistoryTableAnnotationComposer a) f) {
+    final $$PaymentDayHistoryTableAnnotationComposer composer =
+        $composerBuilder(
+            composer: this,
+            getCurrentColumn: (t) => t.id,
+            referencedTable: $db.paymentDayHistory,
+            getReferencedColumn: (t) => t.contractId,
+            builder: (joinBuilder,
+                    {$addJoinBuilderToRootComposer,
+                    $removeJoinBuilderFromRootComposer}) =>
+                $$PaymentDayHistoryTableAnnotationComposer(
+                  $db: $db,
+                  $table: $db.paymentDayHistory,
+                  $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+                  joinBuilder: joinBuilder,
+                  $removeJoinBuilderFromRootComposer:
+                      $removeJoinBuilderFromRootComposer,
+                ));
+    return f(composer);
+  }
 
   Expression<T> priceHistoryRefs<T extends Object>(
       Expression<T> Function($$PriceHistoryTableAnnotationComposer a) f) {
@@ -5744,7 +6240,8 @@ class $$ContractsTableTableManager extends RootTableManager<
     (ContractRow, $$ContractsTableReferences),
     ContractRow,
     PrefetchHooks Function(
-        {bool priceHistoryRefs,
+        {bool paymentDayHistoryRefs,
+        bool priceHistoryRefs,
         bool fixedFeesRefs,
         bool roommatesRefs,
         bool splitRulesRefs,
@@ -5770,7 +6267,9 @@ class $$ContractsTableTableManager extends RootTableManager<
             Value<DateTime> startDate = const Value.absent(),
             Value<DateTime> endDate = const Value.absent(),
             Value<int> paymentDay = const Value.absent(),
+            Value<RentMode> rentMode = const Value.absent(),
             Value<int> depositCents = const Value.absent(),
+            Value<DateTime?> depositPaidDate = const Value.absent(),
             Value<DepositStatus> depositStatus = const Value.absent(),
             Value<int?> depositReturnedCents = const Value.absent(),
             Value<String?> depositNote = const Value.absent(),
@@ -5786,7 +6285,9 @@ class $$ContractsTableTableManager extends RootTableManager<
             startDate: startDate,
             endDate: endDate,
             paymentDay: paymentDay,
+            rentMode: rentMode,
             depositCents: depositCents,
+            depositPaidDate: depositPaidDate,
             depositStatus: depositStatus,
             depositReturnedCents: depositReturnedCents,
             depositNote: depositNote,
@@ -5802,7 +6303,9 @@ class $$ContractsTableTableManager extends RootTableManager<
             required DateTime startDate,
             required DateTime endDate,
             Value<int> paymentDay = const Value.absent(),
+            Value<RentMode> rentMode = const Value.absent(),
             Value<int> depositCents = const Value.absent(),
+            Value<DateTime?> depositPaidDate = const Value.absent(),
             Value<DepositStatus> depositStatus = const Value.absent(),
             Value<int?> depositReturnedCents = const Value.absent(),
             Value<String?> depositNote = const Value.absent(),
@@ -5818,7 +6321,9 @@ class $$ContractsTableTableManager extends RootTableManager<
             startDate: startDate,
             endDate: endDate,
             paymentDay: paymentDay,
+            rentMode: rentMode,
             depositCents: depositCents,
+            depositPaidDate: depositPaidDate,
             depositStatus: depositStatus,
             depositReturnedCents: depositReturnedCents,
             depositNote: depositNote,
@@ -5833,7 +6338,8 @@ class $$ContractsTableTableManager extends RootTableManager<
                   ))
               .toList(),
           prefetchHooksCallback: (
-              {priceHistoryRefs = false,
+              {paymentDayHistoryRefs = false,
+              priceHistoryRefs = false,
               fixedFeesRefs = false,
               roommatesRefs = false,
               splitRulesRefs = false,
@@ -5844,6 +6350,7 @@ class $$ContractsTableTableManager extends RootTableManager<
             return PrefetchHooks(
               db: db,
               explicitlyWatchedTables: [
+                if (paymentDayHistoryRefs) db.paymentDayHistory,
                 if (priceHistoryRefs) db.priceHistory,
                 if (fixedFeesRefs) db.fixedFees,
                 if (roommatesRefs) db.roommates,
@@ -5856,6 +6363,18 @@ class $$ContractsTableTableManager extends RootTableManager<
               addJoins: null,
               getPrefetchedDataCallback: (items) async {
                 return [
+                  if (paymentDayHistoryRefs)
+                    await $_getPrefetchedData(
+                        currentTable: table,
+                        referencedTable: $$ContractsTableReferences
+                            ._paymentDayHistoryRefsTable(db),
+                        managerFromTypedResult: (p0) =>
+                            $$ContractsTableReferences(db, table, p0)
+                                .paymentDayHistoryRefs,
+                        referencedItemsForCurrentItem:
+                            (item, referencedItems) => referencedItems
+                                .where((e) => e.contractId == item.id),
+                        typedResults: items),
                   if (priceHistoryRefs)
                     await $_getPrefetchedData(
                         currentTable: table,
@@ -5970,7 +6489,8 @@ typedef $$ContractsTableProcessedTableManager = ProcessedTableManager<
     (ContractRow, $$ContractsTableReferences),
     ContractRow,
     PrefetchHooks Function(
-        {bool priceHistoryRefs,
+        {bool paymentDayHistoryRefs,
+        bool priceHistoryRefs,
         bool fixedFeesRefs,
         bool roommatesRefs,
         bool splitRulesRefs,
@@ -5978,6 +6498,278 @@ typedef $$ContractsTableProcessedTableManager = ProcessedTableManager<
         bool billingPeriodsRefs,
         bool billsRefs,
         bool attachmentsRefs})>;
+typedef $$PaymentDayHistoryTableCreateCompanionBuilder
+    = PaymentDayHistoryCompanion Function({
+  Value<int> id,
+  required int contractId,
+  required int paymentDay,
+  required DateTime effectiveFrom,
+  Value<DateTime> createdAt,
+});
+typedef $$PaymentDayHistoryTableUpdateCompanionBuilder
+    = PaymentDayHistoryCompanion Function({
+  Value<int> id,
+  Value<int> contractId,
+  Value<int> paymentDay,
+  Value<DateTime> effectiveFrom,
+  Value<DateTime> createdAt,
+});
+
+final class $$PaymentDayHistoryTableReferences extends BaseReferences<
+    _$AppDatabase, $PaymentDayHistoryTable, PaymentDayHistoryData> {
+  $$PaymentDayHistoryTableReferences(
+      super.$_db, super.$_table, super.$_typedResult);
+
+  static $ContractsTable _contractIdTable(_$AppDatabase db) =>
+      db.contracts.createAlias($_aliasNameGenerator(
+          db.paymentDayHistory.contractId, db.contracts.id));
+
+  $$ContractsTableProcessedTableManager get contractId {
+    final manager = $$ContractsTableTableManager($_db, $_db.contracts)
+        .filter((f) => f.id($_item.contractId));
+    final item = $_typedResult.readTableOrNull(_contractIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+        manager.$state.copyWith(prefetchedData: [item]));
+  }
+}
+
+class $$PaymentDayHistoryTableFilterComposer
+    extends Composer<_$AppDatabase, $PaymentDayHistoryTable> {
+  $$PaymentDayHistoryTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get id => $composableBuilder(
+      column: $table.id, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get paymentDay => $composableBuilder(
+      column: $table.paymentDay, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<DateTime> get effectiveFrom => $composableBuilder(
+      column: $table.effectiveFrom, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<DateTime> get createdAt => $composableBuilder(
+      column: $table.createdAt, builder: (column) => ColumnFilters(column));
+
+  $$ContractsTableFilterComposer get contractId {
+    final $$ContractsTableFilterComposer composer = $composerBuilder(
+        composer: this,
+        getCurrentColumn: (t) => t.contractId,
+        referencedTable: $db.contracts,
+        getReferencedColumn: (t) => t.id,
+        builder: (joinBuilder,
+                {$addJoinBuilderToRootComposer,
+                $removeJoinBuilderFromRootComposer}) =>
+            $$ContractsTableFilterComposer(
+              $db: $db,
+              $table: $db.contracts,
+              $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+              joinBuilder: joinBuilder,
+              $removeJoinBuilderFromRootComposer:
+                  $removeJoinBuilderFromRootComposer,
+            ));
+    return composer;
+  }
+}
+
+class $$PaymentDayHistoryTableOrderingComposer
+    extends Composer<_$AppDatabase, $PaymentDayHistoryTable> {
+  $$PaymentDayHistoryTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get id => $composableBuilder(
+      column: $table.id, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get paymentDay => $composableBuilder(
+      column: $table.paymentDay, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<DateTime> get effectiveFrom => $composableBuilder(
+      column: $table.effectiveFrom,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<DateTime> get createdAt => $composableBuilder(
+      column: $table.createdAt, builder: (column) => ColumnOrderings(column));
+
+  $$ContractsTableOrderingComposer get contractId {
+    final $$ContractsTableOrderingComposer composer = $composerBuilder(
+        composer: this,
+        getCurrentColumn: (t) => t.contractId,
+        referencedTable: $db.contracts,
+        getReferencedColumn: (t) => t.id,
+        builder: (joinBuilder,
+                {$addJoinBuilderToRootComposer,
+                $removeJoinBuilderFromRootComposer}) =>
+            $$ContractsTableOrderingComposer(
+              $db: $db,
+              $table: $db.contracts,
+              $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+              joinBuilder: joinBuilder,
+              $removeJoinBuilderFromRootComposer:
+                  $removeJoinBuilderFromRootComposer,
+            ));
+    return composer;
+  }
+}
+
+class $$PaymentDayHistoryTableAnnotationComposer
+    extends Composer<_$AppDatabase, $PaymentDayHistoryTable> {
+  $$PaymentDayHistoryTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<int> get paymentDay => $composableBuilder(
+      column: $table.paymentDay, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get effectiveFrom => $composableBuilder(
+      column: $table.effectiveFrom, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  $$ContractsTableAnnotationComposer get contractId {
+    final $$ContractsTableAnnotationComposer composer = $composerBuilder(
+        composer: this,
+        getCurrentColumn: (t) => t.contractId,
+        referencedTable: $db.contracts,
+        getReferencedColumn: (t) => t.id,
+        builder: (joinBuilder,
+                {$addJoinBuilderToRootComposer,
+                $removeJoinBuilderFromRootComposer}) =>
+            $$ContractsTableAnnotationComposer(
+              $db: $db,
+              $table: $db.contracts,
+              $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+              joinBuilder: joinBuilder,
+              $removeJoinBuilderFromRootComposer:
+                  $removeJoinBuilderFromRootComposer,
+            ));
+    return composer;
+  }
+}
+
+class $$PaymentDayHistoryTableTableManager extends RootTableManager<
+    _$AppDatabase,
+    $PaymentDayHistoryTable,
+    PaymentDayHistoryData,
+    $$PaymentDayHistoryTableFilterComposer,
+    $$PaymentDayHistoryTableOrderingComposer,
+    $$PaymentDayHistoryTableAnnotationComposer,
+    $$PaymentDayHistoryTableCreateCompanionBuilder,
+    $$PaymentDayHistoryTableUpdateCompanionBuilder,
+    (PaymentDayHistoryData, $$PaymentDayHistoryTableReferences),
+    PaymentDayHistoryData,
+    PrefetchHooks Function({bool contractId})> {
+  $$PaymentDayHistoryTableTableManager(
+      _$AppDatabase db, $PaymentDayHistoryTable table)
+      : super(TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$PaymentDayHistoryTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$PaymentDayHistoryTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$PaymentDayHistoryTableAnnotationComposer(
+                  $db: db, $table: table),
+          updateCompanionCallback: ({
+            Value<int> id = const Value.absent(),
+            Value<int> contractId = const Value.absent(),
+            Value<int> paymentDay = const Value.absent(),
+            Value<DateTime> effectiveFrom = const Value.absent(),
+            Value<DateTime> createdAt = const Value.absent(),
+          }) =>
+              PaymentDayHistoryCompanion(
+            id: id,
+            contractId: contractId,
+            paymentDay: paymentDay,
+            effectiveFrom: effectiveFrom,
+            createdAt: createdAt,
+          ),
+          createCompanionCallback: ({
+            Value<int> id = const Value.absent(),
+            required int contractId,
+            required int paymentDay,
+            required DateTime effectiveFrom,
+            Value<DateTime> createdAt = const Value.absent(),
+          }) =>
+              PaymentDayHistoryCompanion.insert(
+            id: id,
+            contractId: contractId,
+            paymentDay: paymentDay,
+            effectiveFrom: effectiveFrom,
+            createdAt: createdAt,
+          ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (
+                    e.readTable(table),
+                    $$PaymentDayHistoryTableReferences(db, table, e)
+                  ))
+              .toList(),
+          prefetchHooksCallback: ({contractId = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [],
+              addJoins: <
+                  T extends TableManagerState<
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic>>(state) {
+                if (contractId) {
+                  state = state.withJoin(
+                    currentTable: table,
+                    currentColumn: table.contractId,
+                    referencedTable:
+                        $$PaymentDayHistoryTableReferences._contractIdTable(db),
+                    referencedColumn: $$PaymentDayHistoryTableReferences
+                        ._contractIdTable(db)
+                        .id,
+                  ) as T;
+                }
+
+                return state;
+              },
+              getPrefetchedDataCallback: (items) async {
+                return [];
+              },
+            );
+          },
+        ));
+}
+
+typedef $$PaymentDayHistoryTableProcessedTableManager = ProcessedTableManager<
+    _$AppDatabase,
+    $PaymentDayHistoryTable,
+    PaymentDayHistoryData,
+    $$PaymentDayHistoryTableFilterComposer,
+    $$PaymentDayHistoryTableOrderingComposer,
+    $$PaymentDayHistoryTableAnnotationComposer,
+    $$PaymentDayHistoryTableCreateCompanionBuilder,
+    $$PaymentDayHistoryTableUpdateCompanionBuilder,
+    (PaymentDayHistoryData, $$PaymentDayHistoryTableReferences),
+    PaymentDayHistoryData,
+    PrefetchHooks Function({bool contractId})>;
 typedef $$PriceHistoryTableCreateCompanionBuilder = PriceHistoryCompanion
     Function({
   Value<int> id,
@@ -9755,6 +10547,8 @@ class $AppDatabaseManager {
   $AppDatabaseManager(this._db);
   $$ContractsTableTableManager get contracts =>
       $$ContractsTableTableManager(_db, _db.contracts);
+  $$PaymentDayHistoryTableTableManager get paymentDayHistory =>
+      $$PaymentDayHistoryTableTableManager(_db, _db.paymentDayHistory);
   $$PriceHistoryTableTableManager get priceHistory =>
       $$PriceHistoryTableTableManager(_db, _db.priceHistory);
   $$FixedFeesTableTableManager get fixedFees =>

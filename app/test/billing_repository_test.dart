@@ -478,4 +478,94 @@ void main() {
     expect(est.fixedCents, 3000);
     expect(est.totalCents, 263000);
   });
+
+  group('原型对齐：分摊快照 / 未来账期收回', () {
+    Future<int> addRoommate(int contractId, String name) =>
+        db.into(db.roommates).insert(
+              RoommatesCompanion.insert(contractId: contractId, name: name),
+            );
+
+    test('整租不生成分摊快照', () async {
+      final id = await seedContract();
+      await (db.update(db.contracts)..where((t) => t.id.equals(id)))
+          .write(const ContractsCompanion(rentMode: Value(RentMode.whole)));
+      final r1 = await addRoommate(id, '甲');
+      await db.into(db.splitRules).insert(SplitRulesCompanion.insert(
+            contractId: id,
+            roommateId: r1,
+            kind: SplitKind.water,
+            mode: SplitMode.perHead,
+          ));
+      await repo.ensurePeriods(id, lookAheadDays: 0);
+      final period = (await repo.currentPeriod(id))!;
+      await repo.generateBill(period.id);
+      final bill = (await repo.getBillViewByPeriod(period.id))!.bill;
+      final splits = await (db.select(db.billSplits)
+            ..where((t) => t.billId.equals(bill.id)))
+          .get();
+      expect(splits, isEmpty);
+    });
+
+    test('合租按规则生成分摊快照，水电分别计算', () async {
+      final id = await seedContract();
+      final r1 = await addRoommate(id, '甲');
+      final r2 = await addRoommate(id, '乙');
+      await db.into(db.splitRules).insert(SplitRulesCompanion.insert(
+            contractId: id,
+            roommateId: r1,
+            kind: SplitKind.water,
+            mode: SplitMode.perHead,
+          ));
+      await db.into(db.splitRules).insert(SplitRulesCompanion.insert(
+            contractId: id,
+            roommateId: r2,
+            kind: SplitKind.water,
+            mode: SplitMode.perHead,
+          ));
+      await repo.ensurePeriods(id, lookAheadDays: 0);
+      final period = (await repo.currentPeriod(id))!;
+      await db.into(db.meterEvents).insert(MeterEventsCompanion.insert(
+            contractId: id,
+            kind: MeterKind.water,
+            reading: 10,
+            previousReading: 0,
+            readingDate: period.periodStart,
+          ));
+      final billId = await repo.generateBill(period.id);
+      final splits = await (db.select(db.billSplits)
+            ..where((t) => t.billId.equals(billId)))
+          .get();
+      final water = splits.where((s) => s.kind == SplitKind.water).toList();
+      expect(water, hasLength(2));
+      final bill = await (db.select(db.bills)..where((t) => t.id.equals(billId)))
+          .getSingle();
+      expect(water.map((s) => s.amountCents).fold(0, (a, b) => a + b),
+          bill.waterCents);
+    });
+
+    test('recalcFutureBills 收回未来未付账期，保留已付历史', () async {
+      final id = await seedContract(start: DateTime.now().subtract(const Duration(days: 40)));
+      await repo.ensurePeriods(id, lookAheadDays: 120);
+      final all = await (db.select(db.billingPeriods)
+            ..where((t) => t.contractId.equals(id))
+            ..orderBy([(t) => OrderingTerm.asc(t.periodStart)]))
+          .get();
+      final past = all.first;
+      final future = all.last;
+      await repo.generateBill(past.id);
+      final pastBill = await (db.select(db.bills)
+            ..where((t) => t.periodId.equals(past.id)))
+          .getSingle();
+      await repo.markPaid(pastBill.id, payMethod: '微信');
+      await repo.generateBill(future.id);
+
+      final removed = await repo.recalcFutureBills(id);
+      expect(removed, greaterThanOrEqualTo(1));
+      final after = await (db.select(db.billingPeriods)
+            ..where((t) => t.contractId.equals(id)))
+          .get();
+      expect(after.any((p) => p.id == past.id), isTrue, reason: '已交账期保留');
+      expect(after.any((p) => p.id == future.id), isFalse, reason: '未来账期收回');
+    });
+  });
 }

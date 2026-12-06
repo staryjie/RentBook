@@ -215,4 +215,117 @@ void main() {
       );
     });
   });
+
+  group('原型对齐：交租日/租期/租房方式/分摊规则/附件', () {
+    test('changePaymentDay 写历史并同步合同，校验范围', () async {
+      await repo.changePaymentDay(
+        contractId: contractId,
+        paymentDay: 20,
+        effectiveFrom: DateTime(2026, 7, 15),
+      );
+      final c = await db.getContract(contractId);
+      expect(c!.paymentDay, 20);
+      final history = await repo.paymentDayHistory(contractId);
+      expect(history, hasLength(1));
+      expect(history.first.paymentDay, 20);
+      expect(history.first.effectiveFrom, DateTime(2026, 7, 15));
+      expect(
+        () => repo.changePaymentDay(
+          contractId: contractId,
+          paymentDay: 32,
+          effectiveFrom: DateTime(2026, 8, 1),
+        ),
+        throwsArgumentError,
+      );
+    });
+
+    test('adjustTerm 调整起止日并校验', () async {
+      await repo.adjustTerm(
+        contractId: contractId,
+        startDate: DateTime(2026, 2, 1),
+        endDate: DateTime(2027, 2, 1),
+      );
+      final c = await db.getContract(contractId);
+      expect(c!.startDate, DateTime(2026, 2, 1));
+      expect(c.endDate, DateTime(2027, 2, 1));
+      expect(
+        () => repo.adjustTerm(
+          contractId: contractId,
+          startDate: DateTime(2026, 5, 1),
+          endDate: DateTime(2026, 4, 1),
+        ),
+        throwsArgumentError,
+      );
+    });
+
+    test('setRentMode 切换整租/合租', () async {
+      await repo.setRentMode(contractId, RentMode.whole);
+      expect((await db.getContract(contractId))!.rentMode, RentMode.whole);
+      await repo.setRentMode(contractId, RentMode.shared);
+      expect((await db.getContract(contractId))!.rentMode, RentMode.shared);
+    });
+
+    test('upsertSplitRule 新建/更新/校验', () async {
+      final roommateId = await db.into(db.roommates).insert(
+            RoommatesCompanion.insert(contractId: contractId, name: '室友甲'),
+          );
+      await repo.upsertSplitRule(
+        contractId: contractId,
+        roommateId: roommateId,
+        kind: SplitKind.water,
+        mode: SplitMode.ratio,
+        ratio: 0.3,
+      );
+      var rules = await repo.splitRules(contractId);
+      expect(rules, hasLength(1));
+      expect(rules.first.ratio, closeTo(0.3, 0.00001));
+
+      await repo.upsertSplitRule(
+        contractId: contractId,
+        roommateId: roommateId,
+        kind: SplitKind.water,
+        mode: SplitMode.fixed,
+        fixedCents: 12000,
+      );
+      rules = await repo.splitRules(contractId);
+      expect(rules, hasLength(1), reason: '同室友同项覆盖不重复');
+      expect(rules.first.mode, SplitMode.fixed);
+      expect(rules.first.fixedCents, 12000);
+
+      expect(
+        () => repo.upsertSplitRule(
+          contractId: contractId,
+          roommateId: roommateId,
+          kind: SplitKind.electricity,
+          mode: SplitMode.ratio,
+          ratio: 1.5,
+        ),
+        throwsArgumentError,
+      );
+    });
+
+    test('附件 CRUD', () async {
+      await repo.addAttachment(
+        contractId: contractId,
+        filePath: '/docs/contract.pdf',
+        mimeType: 'application/pdf',
+      );
+      var list = await repo.attachments(contractId);
+      expect(list, hasLength(1));
+      expect(list.first.mimeType, 'application/pdf');
+      await repo.removeAttachment(list.first.id);
+      list = await repo.attachments(contractId);
+      expect(list, isEmpty);
+    });
+
+    test('updateDeposit 记录缴纳日期', () async {
+      await repo.updateDeposit(
+        contractId: contractId,
+        status: DepositStatus.held,
+        paidDate: DateTime(2026, 1, 10),
+      );
+      expect((await db.getContract(contractId))!.depositPaidDate,
+          DateTime(2026, 1, 10));
+    });
+  });
 }

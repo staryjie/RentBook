@@ -120,8 +120,10 @@ String buildMonthlyBillText(MonthlyBillData d) {
     }
     byRoommate.forEach((name, cents) => buf.writeln('  · $name：${formatCents(cents)}'));
   }
-  if (d.note != null && d.note!.isNotEmpty) buf.writeln('');
-  buf.writeln('📝 ${d.note}');
+  if (d.note != null && d.note!.isNotEmpty) {
+    buf.writeln('');
+    buf.writeln('📝 ${d.note}');
+  }
   return buf.toString().trimRight();
 }
 

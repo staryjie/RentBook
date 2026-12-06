@@ -12,6 +12,8 @@ import '../data/billing_repository.dart';
 import '../data/contract_repository.dart';
 import '../data/export_service.dart';
 import '../data/import_service.dart';
+import '../data/reminder_repository.dart';
+import '../data/settings_repository.dart';
 import '../domain/contract.dart';
 
 /// 全局数据库单例；测试里可用 ProviderScope(overrides: [appDatabaseProvider.overrideWithValue(...)])
@@ -31,13 +33,31 @@ final Provider<BillingRepository> billingRepositoryProvider =
 /// 合同子资源仓库（调价/固定项/室友/押金/结束/续租，M5）
 final Provider<ContractRepository> contractRepositoryProvider =
     Provider<ContractRepository>((ref) {
-  return ContractRepository(ref.watch(appDatabaseProvider));
+  return ContractRepository(
+    ref.watch(appDatabaseProvider),
+    billing: ref.watch(billingRepositoryProvider),
+  );
 });
 
 /// 导出与备份服务（CSV/月账单/JSON 备份恢复，M6）
 final Provider<ExportService> exportServiceProvider =
     Provider<ExportService>((ref) {
   return ExportService(ref.watch(appDatabaseProvider));
+});
+
+/// 应用设置仓库（提醒档位/时刻/逾期策略，原型 s-remind）
+final Provider<SettingsRepository> settingsRepositoryProvider =
+    Provider<SettingsRepository>((ref) {
+  return SettingsRepository(ref.watch(appDatabaseProvider));
+});
+
+/// 提醒仓库（注入设置仓库：档位/时刻由设置驱动）
+final Provider<ReminderRepository> reminderRepositoryProvider =
+    Provider<ReminderRepository>((ref) {
+  return ReminderRepository(
+    ref.watch(appDatabaseProvider),
+    settings: ref.watch(settingsRepositoryProvider),
+  );
 });
 
 /// 历史账单导入服务（CSV 解析映射 / 手动补录写入，M7）

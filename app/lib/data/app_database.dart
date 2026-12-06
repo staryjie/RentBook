@@ -27,8 +27,14 @@ class Contracts extends Table {
   IntColumn get monthlyRentCents => integer()(); // 月租金（分）
   DateTimeColumn get startDate => dateTime()(); // 租期开始
   DateTimeColumn get endDate => dateTime()(); // 租期结束
-  IntColumn get paymentDay => integer().withDefault(const Constant(15))(); // 交租日 1~28
+  // 交租日 1~28；月末特殊值 31 表示当月最后一天（下期生效版本化见 payment_day_history）
+  IntColumn get paymentDay => integer().withDefault(const Constant(15))();
+  // 租房方式：shared=合租（有室友分摊）/ whole=整租（无分摊）
+  TextColumn get rentMode =>
+      textEnum<RentMode>().withDefault(const Constant('shared'))();
   IntColumn get depositCents => integer().withDefault(const Constant(0))(); // 押金（分）
+  // 押金缴纳日期（原型 sh-deposit「缴纳日期」）
+  DateTimeColumn get depositPaidDate => dateTime().nullable()();
   // 押金状态（M5）：none=未收 / held=已收 / partial=部分退还 / returned=全额已退 / disputed=纠纷
   // 默认值 held（存量合同押金都已收；新建时 UI 显式传 none/held）
   TextColumn get depositStatus =>
@@ -41,7 +47,18 @@ class Contracts extends Table {
   DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
 }
 
-/// 押金状态机（DESIGN.md 押金管理）：未收 → 已收 →（部分退还 | 全额已退 | 纠纷）
+/// 租房方式（shared 合租 / whole 整租）
+enum RentMode { shared, whole }
+
+/// 交租日变更历史（版本化：下期生效，历史账单不变）
+class PaymentDayHistory extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  IntColumn get contractId => integer().references(Contracts, #id)();
+  IntColumn get paymentDay => integer()(); // 1~28 或 31=月末
+  DateTimeColumn get effectiveFrom => dateTime()(); // 生效账期起点日
+  DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
+}
+
 enum DepositStatus { none, held, partial, returned, disputed }
 
 enum ContractDbStatus { active, ended }
@@ -182,6 +199,7 @@ class AppSettings extends Table {
 @DriftDatabase(
   tables: [
     Contracts,
+    PaymentDayHistory,
     PriceHistory,
     FixedFees,
     Roommates,
@@ -202,7 +220,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(super.e);
 
   @override
-  int get schemaVersion => 2;
+  int get schemaVersion => 3;
 
   // ============ 合同 CRUD ============
   //
@@ -255,6 +273,8 @@ class AppDatabase extends _$AppDatabase {
         startDate: row.startDate,
         endDate: row.endDate,
         paymentDay: row.paymentDay,
+        rentMode: row.rentMode,
+        depositPaidDate: row.depositPaidDate,
         depositCents: row.depositCents,
         depositStatus: row.depositStatus,
         depositReturnedCents: row.depositReturnedCents,
@@ -273,6 +293,12 @@ class AppDatabase extends _$AppDatabase {
             await m.addColumn(contracts, contracts.depositStatus);
             await m.addColumn(contracts, contracts.depositReturnedCents);
             await m.addColumn(contracts, contracts.depositNote);
+          }
+          // v2 → v3：租房方式 / 押金缴纳日期 / 交租日变更历史
+          if (from < 3) {
+            await m.addColumn(contracts, contracts.rentMode);
+            await m.addColumn(contracts, contracts.depositPaidDate);
+            await m.createTable(paymentDayHistory);
           }
         },
       );

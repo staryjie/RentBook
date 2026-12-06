@@ -4,6 +4,7 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -188,10 +189,39 @@ void main() {
       expect(text, contains('应付合计'));
       expect(text, contains('小林')); // 分摊按室友聚合
     });
+
+    test('monthlyBillText 分享选项：室友版隐藏合同标题/备注/调整', () async {
+      final billId = await billing.generateBill(periodId);
+      await db.into(db.roommates).insert(RoommatesCompanion.insert(
+            contractId: contractId,
+            name: '小林',
+          ));
+      await billing.adjustBill(billId, -5000, note: '内部备注');
+      await (db.update(db.bills)..where((t) => t.id.equals(billId)))
+          .write(BillsCompanion(note: const Value('合同备注')));
+
+      final roommateText = await svc.monthlyBillText(
+        billId,
+        options: const ShareOptions(roommateVersion: true),
+      );
+      expect(roommateText, contains('合租分摊月账单'));
+      expect(roommateText, isNot(contains('测试公寓')));
+      expect(roommateText, isNot(contains('合同备注')));
+      expect(roommateText, isNot(contains('内部备注')));
+      expect(roommateText, isNot(contains('📝 null')), reason: '无备注时不输出 null 占位');
+
+      final cleanText = await svc.monthlyBillText(
+        billId,
+        options: const ShareOptions(includeAdjustments: false),
+      );
+      expect(cleanText, contains('测试公寓'));
+      expect(cleanText, contains('合同备注'));
+      expect(cleanText, isNot(contains('➖ 减免')), reason: '关闭调整后不输出减免行');
+    });
   });
 
   group('JSON 备份/恢复', () {
-    test('exportBackup 12 表全量且 JSON 可解析', () async {
+    test('exportBackup 13 表全量且 JSON 可解析', () async {
       // 造数据：账单 + 固定项 + 室友 + 设置
       final billId = await billing.generateBill(periodId);
       await billing.markPaid(billId, payMethod: '支付宝');
@@ -212,9 +242,9 @@ void main() {
       expect(raw.startsWith('\uFEFF'), isFalse);
       final map = jsonDecode(raw) as Map<String, dynamic>;
       expect(map['app'], 'RentBook');
-      expect(map['version'], 2);
+      expect(map['version'], 3);
       final tables = map['tables'] as Map<String, dynamic>;
-      expect(tables.length, 12);
+      expect(tables.length, 13);
       expect((tables['contracts'] as List).length, 1);
       expect((tables['bills'] as List).length, 1);
       expect((tables['app_settings'] as List).length, 1);

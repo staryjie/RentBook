@@ -4,19 +4,23 @@
 /// 手动调整（弹窗）。状态徽章与列表同源。
 library;
 
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../../core/money.dart';
 import '../../core/theme.dart';
 import '../../core/palette.dart';
 import '../../data/app_database.dart';
 import '../../data/billing_repository.dart';
+import '../../data/export_service.dart';
 import '../../providers/providers.dart';
 
 /// 账单详情
@@ -112,16 +116,247 @@ class _BillDetailPageState extends ConsumerState<BillDetailPage> {
     ).then((_) => setState(() {}));
   }
 
-  /// 分享月账单文本（M6：ExportService 生成纯文本 → 系统分享面板）
-  Future<void> _shareMonthly(BuildContext context, BillView view) async {
-    final messenger = ScaffoldMessenger.of(context);
+  /// 分享月账单：先弹底部选择面板，再按选项生成文本/照片并唤起系统分享
+  void _shareMonthly(BuildContext context, BillView view) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      backgroundColor: Theme.of(context).colorScheme.surface,
+      builder: (_) => _ShareSheet(billId: view.bill.id),
+    );
+  }
+}
+
+/// 分享月账单底部弹窗（原型 sh-share）
+class _ShareSheet extends ConsumerStatefulWidget {
+  const _ShareSheet({required this.billId});
+
+  final int billId;
+
+  @override
+  ConsumerState<_ShareSheet> createState() => _ShareSheetState();
+}
+
+class _ShareSheetState extends ConsumerState<_ShareSheet> {
+  late final Future<String> _previewFuture;
+
+  // ShareOptions 默认口径（API 契约 §5）
+  bool _includeSplits = true;
+  bool _includePhotos = false;
+  bool _includeAdjustments = true;
+  bool _roommateVersion = false;
+  bool _sharing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _previewFuture =
+        ref.read(exportServiceProvider).monthlyBillText(widget.billId);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return SafeArea(
+      child: Padding(
+        padding: EdgeInsets.only(
+          left: 16,
+          right: 16,
+          top: 8,
+          bottom: MediaQuery.of(context).viewInsets.bottom + 20,
+        ),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(context).size.height * 0.86,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Text(
+                      '分享月账单',
+                      style: TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w700,
+                        color: colorScheme.onSurface,
+                      ),
+                    ),
+                    const Spacer(),
+                    IconButton(
+                      icon: const Icon(Icons.close),
+                      tooltip: '关闭',
+                      onPressed: () => Navigator.of(context).pop(),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                _buildPreviewCard(colorScheme),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    _optionChip(
+                      icon: Icons.people_outline,
+                      label: '含分摊明细',
+                      selected: _includeSplits,
+                      onSelected: (v) => setState(() => _includeSplits = v),
+                    ),
+                    _optionChip(
+                      icon: Icons.photo_outlined,
+                      label: '含抄表照片',
+                      selected: _includePhotos,
+                      onSelected: (v) => setState(() => _includePhotos = v),
+                    ),
+                    _optionChip(
+                      icon: Icons.tune,
+                      label: '含调整记录',
+                      selected: _includeAdjustments,
+                      onSelected: (v) =>
+                          setState(() => _includeAdjustments = v),
+                    ),
+                    _optionChip(
+                      icon: Icons.visibility_off_outlined,
+                      label: '室友分摊版（隐藏房东信息）',
+                      selected: _roommateVersion,
+                      onSelected: (v) => setState(() => _roommateVersion = v),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  '💡 生成纯文本卡片 → 微信 / 邮件 / 复制；室友分摊版自动隐藏房东信息',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    icon: const Icon(Icons.ios_share, size: 18),
+                    label: Text(_sharing ? '正在分享…' : '分享'),
+                    onPressed: _sharing ? null : _share,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPreviewCard(ColorScheme colorScheme) {
+    return FutureBuilder<String>(
+      future: _previewFuture,
+      builder: (context, snap) {
+        final previewText = switch (snap.connectionState) {
+          ConnectionState.done when snap.hasData => snap.data!,
+          ConnectionState.done => '预览生成失败：${snap.error}',
+          _ => '正在生成账单预览…',
+        };
+        return Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: colorScheme.surfaceContainerHighest.withOpacity(0.6),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: colorScheme.outline.withOpacity(0.4)),
+          ),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 180),
+            child: SingleChildScrollView(
+              child: Text(
+                previewText,
+                style: TextStyle(
+                  fontSize: 13,
+                  height: 1.7,
+                  color: colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _optionChip({
+    required IconData icon,
+    required String label,
+    required bool selected,
+    required ValueChanged<bool> onSelected,
+  }) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return FilterChip(
+      avatar: Icon(
+        icon,
+        size: 16,
+        color: selected ? colorScheme.onPrimaryContainer : colorScheme.onSurfaceVariant,
+      ),
+      label: Text(
+        label,
+        style: TextStyle(
+          fontSize: 13,
+          color: selected ? colorScheme.onPrimaryContainer : colorScheme.onSurfaceVariant,
+        ),
+      ),
+      selected: selected,
+      onSelected: onSelected,
+      selectedColor: colorScheme.primaryContainer,
+      checkmarkColor: colorScheme.primary,
+      backgroundColor: colorScheme.surfaceContainerHighest,
+      side: BorderSide(
+        color: selected ? colorScheme.primary : colorScheme.outline.withOpacity(0.5),
+      ),
+    );
+  }
+
+  Future<void> _share() async {
+    setState(() => _sharing = true);
     try {
-      final text = await ref
-          .read(exportServiceProvider)
-          .monthlyBillText(view, splits: const []);
-      await ref.read(exportServiceProvider).shareText(text);
+      final export = ref.read(exportServiceProvider);
+      final options = ShareOptions(
+        includeSplits: _includeSplits,
+        includePhotos: _includePhotos,
+        includeAdjustments: _includeAdjustments,
+        roommateVersion: _roommateVersion,
+      );
+      final text = await export.monthlyBillText(widget.billId, options: options);
+      const subject = 'RentBook 月账单';
+      if (_includePhotos) {
+        final photoPaths = await export.monthlyBillPhotoPaths(widget.billId);
+        final files = <XFile>[
+          ...photoPaths.map(XFile.new),
+          XFile.fromData(
+            Uint8List.fromList(utf8.encode(text)),
+            mimeType: 'text/plain',
+            name: '月账单.txt',
+          ),
+        ];
+        await SharePlus.instance.share(
+          ShareParams(text: text, subject: subject, files: files),
+        );
+      } else {
+        await SharePlus.instance.share(
+          ShareParams(text: text, subject: subject),
+        );
+      }
+      if (context.mounted) Navigator.of(context).pop();
     } catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text('分享失败：$e')));
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('分享失败：$e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _sharing = false);
     }
   }
 }

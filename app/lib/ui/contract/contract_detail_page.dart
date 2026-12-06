@@ -8,6 +8,7 @@ library;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:file_picker/file_picker.dart';
 
 import '../../core/money.dart';
 import '../../core/theme.dart';
@@ -55,7 +56,10 @@ class _ContractDetailPageState extends ConsumerState<ContractDetailPage> {
           return ListView(
             padding: const EdgeInsets.all(16),
             children: [
-              _OverviewCard(c: c),
+              _OverviewCard(
+                c: c,
+                onPaydayTap: () => _showPaydaySheet(c),
+              ),
               const SizedBox(height: 12),
               // 主操作：录读数计费（M6 冒烟补——此前详情页无入口直达 /bills/meter/:id）
               // push 而非 go：录读数是根级全屏路由，go 会替换整个壳导致返回丢栈
@@ -82,6 +86,8 @@ class _ContractDetailPageState extends ConsumerState<ContractDetailPage> {
               _RoommatesCard(contractId: widget.id, stream: roommates),
               const SizedBox(height: 12),
               _PriceCard(contractId: widget.id, rentCents: c.monthlyRentCents),
+              const SizedBox(height: 12),
+              _AttachmentsCard(contractId: widget.id),
               const SizedBox(height: 12),
               if (c.status == ContractStatus.active) ...[
                 Row(children: [
@@ -131,6 +137,17 @@ class _ContractDetailPageState extends ConsumerState<ContractDetailPage> {
     );
   }
 
+  void _showPaydaySheet(Contract c) {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => _PaydaySheet(
+        contractId: c.id!,
+        paymentDay: c.paymentDay,
+      ),
+    );
+  }
+
   void _showEndSheet(Contract c) {
     showModalBottomSheet(
       context: context,
@@ -143,9 +160,10 @@ class _ContractDetailPageState extends ConsumerState<ContractDetailPage> {
 // ============ 概览卡 ============
 
 class _OverviewCard extends StatelessWidget {
-  const _OverviewCard({required this.c});
+  const _OverviewCard({required this.c, required this.onPaydayTap});
 
   final Contract c;
+  final VoidCallback onPaydayTap;
 
   @override
   Widget build(BuildContext context) {
@@ -196,26 +214,34 @@ class _OverviewCard extends StatelessWidget {
             '${c.startDate.year}-${_two(c.startDate.month)}-${_two(c.startDate.day)}'
             ' ~ ${c.endDate.year}-${_two(c.endDate.month)}-${_two(c.endDate.day)}',
           ),
-          _kv('交租日', '每月 ${c.paymentDay} 号'),
+          _kv(
+            '交租日',
+            c.paymentDay == 31 ? '每月月末 · 修改 ›' : '每月 ${c.paymentDay} 号 · 修改 ›',
+            onTap: onPaydayTap,
+          ),
         ],
       ),
     );
   }
 
-  Widget _kv(String k, String v) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(k, style: const TextStyle(fontSize: 13, color: Colors.white70)),
-            Text(v,
-                style: const TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    color: Colors.white)),
-          ],
-        ),
-      );
+  Widget _kv(String k, String v, {VoidCallback? onTap}) {
+    final row = Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(k, style: const TextStyle(fontSize: 13, color: Colors.white70)),
+          Text(v,
+              style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.white)),
+        ],
+      ),
+    );
+    if (onTap == null) return row;
+    return InkWell(onTap: onTap, borderRadius: BorderRadius.circular(8), child: row);
+  }
 
   String _two(int n) => n.toString().padLeft(2, '0');
 }
@@ -429,13 +455,23 @@ class _RoommatesCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return _SectionCard(
       title: '👥 室友',
-      trailing: TextButton(
-        onPressed: () => showModalBottomSheet(
-          context: context,
-          isScrollControlled: true,
-          builder: (_) => _AddRoommateSheet(contractId: contractId),
-        ),
-        child: const Text('＋ 添加'),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextButton(
+            onPressed: () => showModalBottomSheet(
+              context: context,
+              isScrollControlled: true,
+              builder: (_) => _AddRoommateSheet(contractId: contractId),
+            ),
+            child: const Text('＋ 添加'),
+          ),
+          TextButton(
+            onPressed: () =>
+                context.push('/contracts/$contractId/roommates'),
+            child: const Text('管理分摊规则 ›'),
+          ),
+        ],
       ),
       children: [
         StreamBuilder<List<Roommate>>(
@@ -599,6 +635,192 @@ class _PriceCardState extends ConsumerState<_PriceCard> {
   String _two(int n) => n.toString().padLeft(2, '0');
 }
 
+// ============ 合同附件卡（原型 s-contract：附件列表/添加/删除） ============
+
+class _AttachmentsCard extends ConsumerStatefulWidget {
+  const _AttachmentsCard({required this.contractId});
+
+  final int contractId;
+
+  @override
+  ConsumerState<_AttachmentsCard> createState() => _AttachmentsCardState();
+}
+
+class _AttachmentsCardState extends ConsumerState<_AttachmentsCard> {
+  List<Attachment> _items = const <Attachment>[];
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final items = await ref
+          .read(contractRepositoryProvider)
+          .attachments(widget.contractId);
+      if (mounted) setState(() => _items = items);
+    } catch (_) {
+      if (mounted) setState(() => _items = const <Attachment>[]);
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return _SectionCard(
+      title: '📎 合同附件',
+      trailing: TextButton(
+        onPressed: _add,
+        child: const Text('＋ 添加附件'),
+      ),
+      children: [
+        if (_loading)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 8),
+            child: Text('附件加载中…',
+                style: TextStyle(fontSize: 13, color: Color(0xFF8E8E93))),
+          )
+        else if (_items.isEmpty)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 8),
+            child: Text('暂无附件（合同扫描件/补充协议可添加）',
+                style: TextStyle(fontSize: 13, color: Color(0xFF8E8E93))),
+          )
+        else
+          Column(
+            children: [
+              for (final a in _items)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.insert_drive_file_outlined,
+                          size: 18, color: Color(0xFF8E8E93)),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(_fileName(a.filePath),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 13)),
+                            Text(a.mimeType,
+                                style: const TextStyle(
+                                    fontSize: 11, color: Color(0xFFAEAEB2))),
+                          ],
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () => _remove(a),
+                        child: const Text('删除',
+                            style: TextStyle(color: Color(0xFFFF3B30))),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+      ],
+    );
+  }
+
+  Future<void> _add() async {
+    final result = await FilePicker.platform.pickFiles();
+    if (result == null || result.files.isEmpty) return;
+    final file = result.files.single;
+    final path = file.path;
+    if (path == null) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('未能读取所选文件')));
+      }
+      return;
+    }
+    try {
+      await ref.read(contractRepositoryProvider).addAttachment(
+            contractId: widget.contractId,
+            filePath: path,
+            mimeType: _mimeType(file),
+          );
+      await _load();
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('附件已添加')));
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(e.toString())));
+      }
+    }
+  }
+
+  Future<void> _remove(Attachment a) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('删除附件'),
+        content: Text('删除「${_fileName(a.filePath)}」？此操作不可撤销。'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('取消')),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: FilledButton.styleFrom(
+                backgroundColor: const Color(0xFFFF3B30)),
+            child: const Text('删除'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    try {
+      await ref.read(contractRepositoryProvider).removeAttachment(a.id);
+      await _load();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(e.toString())));
+      }
+    }
+  }
+
+  String _fileName(String path) {
+    final parts = path.split(RegExp(r'[\\/]')).where((s) => s.isNotEmpty).toList();
+    return parts.isEmpty ? '附件' : parts.last;
+  }
+
+  String _mimeType(PlatformFile file) {
+    switch (file.extension?.toLowerCase()) {
+      case 'pdf':
+        return 'application/pdf';
+      case 'jpg':
+      case 'jpeg':
+        return 'image/jpeg';
+      case 'png':
+        return 'image/png';
+      case 'doc':
+        return 'application/msword';
+      case 'docx':
+        return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+      case 'xls':
+        return 'application/vnd.ms-excel';
+      case 'xlsx':
+        return 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+      case 'txt':
+        return 'text/plain';
+      default:
+        return 'application/octet-stream';
+    }
+  }
+}
+
 // ============ 通用分区卡 ============
 
 class _SectionCard extends StatelessWidget {
@@ -670,13 +892,27 @@ class _DepositSheet extends ConsumerStatefulWidget {
 
 class _DepositSheetState extends ConsumerState<_DepositSheet> {
   late DepositStatus _status;
+  late final TextEditingController _depositAmount;
+  DateTime? _paidDate;
   final _returned = TextEditingController();
   final _note = TextEditingController();
+
+  static const _statusOptions = <DepositStatus>[
+    DepositStatus.held,
+    DepositStatus.partial,
+    DepositStatus.returned,
+    DepositStatus.disputed,
+  ];
 
   @override
   void initState() {
     super.initState();
-    _status = widget.contract.depositStatus;
+    _status = widget.contract.depositStatus == DepositStatus.none
+        ? DepositStatus.held
+        : widget.contract.depositStatus;
+    _depositAmount = TextEditingController(
+        text: (widget.contract.depositCents / 100).toString());
+    _paidDate = widget.contract.depositPaidDate ?? widget.contract.startDate;
     _returned.text = widget.contract.depositReturnedCents == null
         ? ''
         : (widget.contract.depositReturnedCents! / 100).toString();
@@ -685,6 +921,7 @@ class _DepositSheetState extends ConsumerState<_DepositSheet> {
 
   @override
   void dispose() {
+    _depositAmount.dispose();
     _returned.dispose();
     _note.dispose();
     super.dispose();
@@ -710,12 +947,50 @@ class _DepositSheetState extends ConsumerState<_DepositSheet> {
           Text('押金 ${formatCents(c.depositCents)}',
               style: const TextStyle(fontSize: 13, color: Color(0xFF8E8E93))),
           const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _depositAmount,
+                  enabled: false,
+                  keyboardType:
+                      const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(
+                    labelText: '押金金额（元）',
+                    prefixText: '¥ ',
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: InkWell(
+                  onTap: _pickPaidDate,
+                  child: InputDecorator(
+                    decoration: const InputDecoration(labelText: '缴纳日期'),
+                    child: Text(
+                        _paidDate == null ? '请选择' : _formatDate(_paidDate!)),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: _editAmount,
+              icon: const Icon(Icons.edit_outlined, size: 16),
+              label: const Text('押金金额在编辑合同中修改'),
+            ),
+          ),
+          const Text('当前状态',
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 8),
           Wrap(
             spacing: 8,
             children: [
-              for (final s in DepositStatus.values)
+              for (final s in _statusOptions)
                 ChoiceChip(
-                  label: Text(s.label),
+                  label: Text(_statusLabel(s)),
                   selected: _status == s,
                   onSelected: (_) => setState(() => _status = s),
                 ),
@@ -740,6 +1015,11 @@ class _DepositSheetState extends ConsumerState<_DepositSheet> {
               hintText: '扣款说明，如「墙面损坏扣 200」',
             ),
           ),
+          const SizedBox(height: 8),
+          const Text(
+            '💡 合同结束时 app 会主动提示登记押金退还',
+            style: TextStyle(fontSize: 11, color: Color(0xFFAEAEB2)),
+          ),
           const SizedBox(height: 16),
           SizedBox(
             width: double.infinity,
@@ -763,6 +1043,7 @@ class _DepositSheetState extends ConsumerState<_DepositSheet> {
             status: _status,
             returnedCents: returned,
             note: _note.text.trim().isEmpty ? null : _note.text.trim(),
+            paidDate: _paidDate,
           );
       if (mounted) Navigator.pop(context);
     } catch (e) {
@@ -772,6 +1053,33 @@ class _DepositSheetState extends ConsumerState<_DepositSheet> {
       }
     }
   }
+
+  Future<void> _pickPaidDate() async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _paidDate ?? widget.contract.startDate,
+      firstDate: DateTime(2000),
+      lastDate: DateTime(2100),
+    );
+    if (picked != null) setState(() => _paidDate = picked);
+  }
+
+  void _editAmount() {
+    final router = GoRouter.of(context);
+    Navigator.pop(context);
+    router.push('/contracts/${widget.contract.id}/edit');
+  }
+
+  String _statusLabel(DepositStatus s) => switch (s) {
+        DepositStatus.held => '✅ 已交（我方已付给房东）',
+        DepositStatus.partial => '🟡 部分退还',
+        DepositStatus.returned => '💰 全额已退',
+        DepositStatus.disputed => '❌ 未退（纠纷中）',
+        DepositStatus.none => '未收取',
+      };
+
+  String _formatDate(DateTime d) =>
+      '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 }
 
 // ============ 固定项启用弹窗（sh-fixedfee） ============
@@ -787,10 +1095,12 @@ class _AddFeeSheet extends ConsumerStatefulWidget {
 
 class _AddFeeSheetState extends ConsumerState<_AddFeeSheet> {
   String _name = '物业费';
-  final _amount = TextEditingController();
+  bool _showCustom = false;
+  final _amount = TextEditingController(text: '120');
   final _custom = TextEditingController();
 
-  static const _presets = ['物业费', '清洁费', '网费'];
+  static const _presetLabels = ['🏢 物业费', '🧹 清洁费', '🌐 网费'];
+  static const _presetNames = ['物业费', '清洁费', '网费'];
 
   @override
   void dispose() {
@@ -818,27 +1128,30 @@ class _AddFeeSheetState extends ConsumerState<_AddFeeSheet> {
           Wrap(
             spacing: 8,
             children: [
-              for (final name in _presets)
+              for (var i = 0; i < _presetLabels.length; i++)
                 ChoiceChip(
-                  label: Text(name),
-                  selected: _name == name && _custom.text.isEmpty,
+                  label: Text(_presetLabels[i]),
+                  selected: !_showCustom && _name == _presetNames[i],
                   onSelected: (_) => setState(() {
-                    _name = name;
+                    _showCustom = false;
+                    _name = _presetNames[i];
                     _custom.clear();
                   }),
                 ),
               ChoiceChip(
                 label: const Text('✏️ 自定义'),
-                selected: _custom.text.isNotEmpty,
-                onSelected: (_) => setState(() {}),
+                selected: _showCustom,
+                onSelected: (_) => setState(() => _showCustom = true),
               ),
             ],
           ),
-          if (_custom.text.isNotEmpty || !_presets.contains(_name))
+          if (_showCustom)
             TextField(
               controller: _custom,
-              onChanged: (_) => setState(() {}),
-              decoration: const InputDecoration(labelText: '项目名称'),
+              decoration: const InputDecoration(
+                labelText: '项目名称',
+                hintText: '如：停车费',
+              ),
             ),
           const SizedBox(height: 10),
           TextField(
@@ -850,16 +1163,26 @@ class _AddFeeSheetState extends ConsumerState<_AddFeeSheet> {
           ),
           const SizedBox(height: 6),
           const Text(
-            '自下一账期起计费；同名旧项将停用（历史账单不变）',
+            '💡 启用后自下一账期计入月账单；历史账单不回溯；关闭后同样自下期停止计费',
             style: TextStyle(fontSize: 11, color: Color(0xFFAEAEB2)),
           ),
           const SizedBox(height: 16),
-          SizedBox(
-            width: double.infinity,
-            child: FilledButton(
-              onPressed: _save,
-              child: const Text('启用'),
-            ),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('取消'),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: FilledButton(
+                  onPressed: _save,
+                  child: const Text('确认启用'),
+                ),
+              ),
+            ],
           ),
         ],
       ),
@@ -867,13 +1190,18 @@ class _AddFeeSheetState extends ConsumerState<_AddFeeSheet> {
   }
 
   Future<void> _save() async {
-    final cents = yuanToCents(_amount.text);
-    if (cents == null || cents <= 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('请填写有效金额')));
+    final name = _showCustom ? _custom.text.trim() : _name;
+    if (name.isEmpty) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('请填写项目名称')));
       return;
     }
-    final name = _custom.text.trim().isEmpty ? _name : _custom.text.trim();
+    final cents = yuanToCents(_amount.text);
+    if (cents == null || cents <= 0) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('请填写有效金额')));
+      return;
+    }
     final effective = await ref
         .read(contractRepositoryProvider)
         .nextPeriodStart(widget.contractId);
@@ -885,8 +1213,8 @@ class _AddFeeSheetState extends ConsumerState<_AddFeeSheet> {
         );
     if (mounted) {
       Navigator.pop(context);
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text('$name 已启用：${formatCents(cents)}/月 · 自下期生效')));
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('$name 已启用：${formatCents(cents)}/月 · 自下期生效')));
     }
   }
 }
@@ -1123,16 +1451,31 @@ class _RenewSheet extends ConsumerStatefulWidget {
 }
 
 class _RenewSheetState extends ConsumerState<_RenewSheet> {
-  late DateTime _newEnd;
+  DateTime? _endDate;
+  String? _preset;
   late final TextEditingController _rent;
+  double _waterUnitPrice = 0;
+  double _elecUnitPrice = 0;
   bool _saving = false;
 
   @override
   void initState() {
     super.initState();
-    _newEnd = widget.contract.endDate.add(const Duration(days: 365));
+    _endDate = _addCalendarMonths(widget.contract.endDate, 12);
+    _preset = 'year';
     _rent = TextEditingController(
         text: (widget.contract.monthlyRentCents / 100).toString());
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final id = widget.contract.id;
+      if (id == null) return;
+      final price =
+          await ref.read(contractRepositoryProvider).currentPrice(id);
+      if (!mounted) return;
+      setState(() {
+        _waterUnitPrice = price?.waterUnitPrice ?? 0;
+        _elecUnitPrice = price?.elecUnitPrice ?? 0;
+      });
+    });
   }
 
   @override
@@ -1155,38 +1498,77 @@ class _RenewSheetState extends ConsumerState<_RenewSheet> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('续租',
+          const Text('调整租期',
               style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
           const SizedBox(height: 4),
           Text(
-            '当前租期至 ${c.endDate.year}-${_p(c.endDate.month)}-${_p(c.endDate.day)}',
+            '调整后账期自动重新对齐',
             style: const TextStyle(fontSize: 12, color: Color(0xFF8E8E93)),
           ),
           const SizedBox(height: 12),
+          InputDecorator(
+            decoration: const InputDecoration(labelText: '开始日期'),
+            child: Text(_formatDate(c.startDate)),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: InkWell(
+                  onTap: _pickDate,
+                  child: InputDecorator(
+                    decoration:
+                        const InputDecoration(labelText: '结束日期（可空）'),
+                    child: Text(
+                        _endDate == null ? '未设置' : _formatDate(_endDate!)),
+                  ),
+                ),
+              ),
+              if (_endDate != null)
+                IconButton(
+                  tooltip: '清空结束日期',
+                  icon: const Icon(Icons.clear, size: 18),
+                  onPressed: () => setState(() {
+                    _endDate = null;
+                    _preset = 'custom';
+                  }),
+                ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          const Text('续租：更新结束日期',
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 8),
           Wrap(
             spacing: 8,
             children: [
               ChoiceChip(
                 label: const Text('续 1 年'),
-                selected: _newEnd.difference(c.endDate).inDays == 365,
-                onSelected: (_) =>
-                    setState(() => _newEnd = c.endDate.add(const Duration(days: 365))),
+                selected: _preset == 'year',
+                onSelected: (_) => setState(() {
+                  _endDate = _addCalendarMonths(c.endDate, 12);
+                  _preset = 'year';
+                }),
               ),
               ChoiceChip(
                 label: const Text('续半年'),
-                selected: _newEnd.difference(c.endDate).inDays == 182,
-                onSelected: (_) =>
-                    setState(() => _newEnd = c.endDate.add(const Duration(days: 182))),
+                selected: _preset == 'half',
+                onSelected: (_) => setState(() {
+                  _endDate = _addCalendarMonths(c.endDate, 6);
+                  _preset = 'half';
+                }),
+              ),
+              ChoiceChip(
+                label: const Text('自定义'),
+                selected: _preset == 'custom',
+                onSelected: (_) => setState(() => _preset = 'custom'),
               ),
             ],
           ),
-          const SizedBox(height: 10),
-          InkWell(
-            onTap: _pickDate,
-            child: InputDecorator(
-              decoration: const InputDecoration(labelText: '新结束日'),
-              child: Text('${_newEnd.year}-${_p(_newEnd.month)}-${_p(_newEnd.day)}'),
-            ),
+          const SizedBox(height: 12),
+          const Text(
+            '💡 缩短租期时，已生成的未来账单将被收回重算；到期提醒随新日期重排',
+            style: TextStyle(fontSize: 11, color: Color(0xFFAEAEB2)),
           ),
           const SizedBox(height: 10),
           TextField(
@@ -1201,7 +1583,7 @@ class _RenewSheetState extends ConsumerState<_RenewSheet> {
             width: double.infinity,
             child: FilledButton(
               onPressed: _saving ? null : _save,
-              child: Text(_saving ? '保存中…' : '确认续租'),
+              child: Text(_saving ? '保存中…' : '保存'),
             ),
           ),
         ],
@@ -1210,28 +1592,56 @@ class _RenewSheetState extends ConsumerState<_RenewSheet> {
   }
 
   Future<void> _pickDate() async {
+    final c = widget.contract;
     final picked = await showDatePicker(
       context: context,
-      initialDate: _newEnd,
-      firstDate: widget.contract.endDate,
-      lastDate: DateTime(2040),
+      initialDate: _endDate ?? c.endDate,
+      firstDate: c.startDate,
+      lastDate: DateTime(2100),
     );
-    if (picked != null) setState(() => _newEnd = picked);
+    if (picked != null) {
+      setState(() {
+        _endDate = picked;
+        _preset = 'custom';
+      });
+    }
   }
 
   Future<void> _save() async {
+    final c = widget.contract;
+    final id = c.id;
+    if (id == null) return;
+    if (_endDate == null) {
+      _showMessage('请选择结束日期');
+      return;
+    }
+    final rent = double.tryParse(_rent.text);
+    if (rent == null) {
+      _showMessage('请填写有效月租金');
+      return;
+    }
     setState(() => _saving = true);
     try {
-      await ref.read(contractRepositoryProvider).renewContract(
-            contractId: widget.contract.id!,
-            newEndDate: _newEnd,
-            newRentCents:
-                (double.tryParse(_rent.text)! * 100).round(),
-          );
+      final repo = ref.read(contractRepositoryProvider);
+      await repo.adjustTerm(
+        contractId: id,
+        startDate: c.startDate,
+        endDate: _endDate!,
+      );
+      final rentCents = (rent * 100).round();
+      if (rentCents != c.monthlyRentCents) {
+        await repo.changePrice(
+          contractId: id,
+          rentCents: rentCents,
+          waterUnitPrice: _waterUnitPrice,
+          elecUnitPrice: _elecUnitPrice,
+          effectiveFrom: c.endDate.add(const Duration(days: 1)),
+        );
+      }
       if (mounted) {
         Navigator.pop(context);
         ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('续租成功')));
+            const SnackBar(content: Text('租期已调整 · 账期与提醒已重排')));
         context.go('/home');
       }
     } catch (e) {
@@ -1244,7 +1654,169 @@ class _RenewSheetState extends ConsumerState<_RenewSheet> {
     }
   }
 
-  String _p(int n) => n.toString().padLeft(2, '0');
+  void _showMessage(String text) {
+    if (mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(text)));
+    }
+  }
+
+  /// 按自然月顺延，月末日期自动收敛到目标月最后一天（不按固定天数计算）。
+  DateTime _addCalendarMonths(DateTime base, int months) {
+    final total = base.month - 1 + months;
+    final year = base.year + total ~/ 12;
+    final month = total % 12 + 1;
+    final daysInMonth = DateTime(year, month + 1, 0).day;
+    final day = base.day > daysInMonth ? daysInMonth : base.day;
+    return DateTime(year, month, day, base.hour, base.minute, base.second,
+        base.millisecond, base.microsecond);
+  }
+
+  String _formatDate(DateTime d) =>
+      '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+}
+
+// ============ 交租日修改弹窗（sh-payday：下期起生效） ============
+
+class _PaydaySheet extends ConsumerStatefulWidget {
+  const _PaydaySheet({required this.contractId, required this.paymentDay});
+
+  final int contractId;
+  final int paymentDay;
+
+  @override
+  ConsumerState<_PaydaySheet> createState() => _PaydaySheetState();
+}
+
+class _PaydaySheetState extends ConsumerState<_PaydaySheet> {
+  static const _dayOptions = <int>[1, 15, 20, 31];
+
+  late int _paymentDay;
+  DateTime? _effectiveFrom;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _paymentDay = widget.paymentDay;
+    _resolveEffectiveFrom();
+  }
+
+  Future<void> _resolveEffectiveFrom() async {
+    try {
+      final period = await ref
+          .read(billingRepositoryProvider)
+          .currentPeriod(widget.contractId);
+      final next = period == null
+          ? DateTime.now().add(const Duration(days: 1))
+          : period.periodEnd.add(const Duration(days: 1));
+      if (mounted) setState(() => _effectiveFrom = next);
+    } catch (_) {
+      if (mounted) {
+        setState(() =>
+            _effectiveFrom = DateTime.now().add(const Duration(days: 1)));
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.only(
+        left: 16,
+        right: 16,
+        top: 16,
+        bottom: MediaQuery.of(context).viewInsets.bottom + 16,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('修改交租日',
+              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 4),
+          const Text('从下一个账期起生效',
+              style: TextStyle(fontSize: 12, color: Color(0xFF8E8E93))),
+          const SizedBox(height: 12),
+          const Text('每月交租日',
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            children: [
+              for (final day in _dayOptions)
+                ChoiceChip(
+                  label: Text(_dayLabel(day)),
+                  selected: _paymentDay == day,
+                  onSelected: (_) => setState(() => _paymentDay = day),
+                ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Text(
+            _effectiveFrom == null
+                ? '正在计算生效日…'
+                : '自 ${_formatDate(_effectiveFrom!)} 起生效',
+            style: const TextStyle(fontSize: 12, color: Color(0xFF8E8E93)),
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            '💡 已生成的账单保持不变，自下期起改，提醒重排',
+            style: TextStyle(fontSize: 11, color: Color(0xFFAEAEB2)),
+          ),
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('取消'),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: FilledButton(
+                  onPressed:
+                      _saving || _effectiveFrom == null ? null : _save,
+                  child: Text(_saving ? '保存中…' : '保存'),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _save() async {
+    final effectiveFrom = _effectiveFrom;
+    if (effectiveFrom == null) return;
+    setState(() => _saving = true);
+    try {
+      await ref.read(contractRepositoryProvider).changePaymentDay(
+            contractId: widget.contractId,
+            paymentDay: _paymentDay,
+            effectiveFrom: effectiveFrom,
+          );
+      if (mounted) {
+        Navigator.pop(context);
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text('交租日已修改，自下期账期生效')));
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(e.toString())));
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  String _dayLabel(int day) => day == 31 ? '月末（31）' : '$day 日';
+
+  String _formatDate(DateTime d) =>
+      '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 }
 
 // ============ 结束合同弹窗（sh-endcontract：冻结+押金结算） ============

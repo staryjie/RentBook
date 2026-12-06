@@ -1,6 +1,6 @@
 # 房租记录与分析 App（RentBook）· 开发文档
 
-> 版本：v1.0 · 2026-12-05
+> 版本：v1.1 · 2026-12-07
 > 配套文档：《功能清单》docs/FEATURES.md（验收依据）· 原型 prototype/rent_app_prototype.html
 > 开发语言约定：对话、文档、代码注释一律中文
 
@@ -60,26 +60,30 @@ lib/
 ```
 contracts 合同
   id PK · start_date · end_date? · monthly_rent · deposit
-  due_day (1~28 或 -1 表示月末) · water_price · electricity_price
-  status (active/ended) · remark
-  rent_mode (solo/shared)          # 整租/合租；solo 时 roommates 为空、分摊不参与计算
-  deposit_status (paid/partial/refunded/disputed) · deposit_refund_amount? · deposit_note?
-  deposit_paid_at?                 # 缴纳日期
+  payment_day (1~28 或 31 表示月末；变更走下方 payment_day_history 下期生效)
+  status (active/ended) · note?
+  rent_mode (shared/whole)         # 合租/整租；whole 时 roommates 为空、分摊不参与计算
+  deposit_status (none/held/partial/returned/disputed) · deposit_returned_cents? · deposit_note?
+  deposit_paid_date?               # 缴纳日期
+
+payment_day_history 交租日变更历史（版本化：下期生效，历史账单不变）
+  id PK · contract_id FK · payment_day · effective_from · created_at
 
 price_history 单价/租金变更历史（调价不回溯的依据）
   id PK · contract_id FK · kind (rent/water/electricity)
-  value · effective_from (账期起点日从此刻起适用) · created_at
+  monthly_rent_cents · water_unit_price · elec_unit_price
+  effective_from (账期起点日从此刻起适用) · created_at
 
 fixed_fees 可选固定费用项（跟合同走；内置预设：清洁费 / 物业费，另支持自定义名称）
-  id PK · contract_id FK · name · monthly_amount · active (启用才计费)
-  启用/停用/改金额均写入 price_history 式快照，自下一账期生效，历史账单不回溯
+  id PK · contract_id FK · name · amount_cents · active (启用才计费) · effective_from · created_at
+  启用/停用/改金额均写快照，自下一账期生效，历史账单不回溯
 
 roommates 室友（初始为空，用户手动添加；整租模式不添加）
   id PK · contract_id FK · name · remark
 
 split_rules 分摊规则（每室友 × 水电各一条）
   id PK · contract_id FK · roommate_id FK · kind (water/electricity)
-  mode (per_head/ratio/fixed) · value (比例% 或金额)
+  mode (per_head/ratio/fixed) · ratio? (0~1) · fixed_cents?
 
 meter_events 读数事件（含换表例外）
   id PK · contract_id FK · kind (water/electricity)
@@ -98,20 +102,15 @@ billing_periods 账期
 
 bills 月账单
   id PK · period_id FK unique · status (upcoming/pending/paid/overdue)
-  rent_amount · water_usage · water_amount · elec_usage · elec_amount
-  fixed_amount · adjustment_amount? · adjustment_note?
-  total · actual_paid? · pay_method? · paid_at? · note?
-  proof_path?（转账/打款截图，可选存档） · generated_at
+  rent_cents · water_cents · elec_cents · fixed_cents · adjust_cents
+  total_cents · pay_method? · paid_at? · note? · proof_path?（转账/打款截图）
   （设计稿曾规划 imported 标记列，M7 实现未加：历史导入的账单交租日在过去或已交，天然不进未来提醒计划）
 
 bill_splits 分摊结果（快照，规则变更不影响历史）
-  id PK · bill_id FK · roommate_id FK · water_share · elec_share
-
-payment_proofs 支付凭证截图（可选）
-  id PK · bill_id FK · file_path(沙盒 Documents/proofs/) · taken_at? · created_at
+  id PK · bill_id FK · roommate_id FK · kind (water/electricity) · amount_cents
 
 attachments 合同附件
-  id PK · contract_id FK · file_name · file_path(沙盒) · type (image/pdf) · created_at
+  id PK · contract_id FK · file_path(沙盒) · mime_type (image/* | application/pdf) · created_at
 
 app_settings KV 设置（通知开关/时间/提前天数组合等）
   key PK · value
@@ -146,7 +145,7 @@ app_settings KV 设置（通知开关/时间/提前天数组合等）
 
 | Tab | 页面 | 核心内容 |
 |---|---|---|
-| 首页 | Dashboard | 当前合同卡片（月租/交租日/地址备注）、交租倒计时条（读数未录时显示「预估 · 未计费」金额并附估算口径说明，见规则 12）、最新账单状态、下一期待办（距交租天数）、快捷录读数入口 |
+| 首页 | Dashboard | 当前合同卡片（月租/交租日/地址备注）、交租倒计时条（读数未录时显示「预估 · 未计费」金额并附估算口径说明，见规则 13）、最新账单状态、下一期待办（距交租天数）、快捷录读数入口 |
 | 账单 | BillsList | 按账期倒序；状态徽章（待交/已交/逾期/未计费）；筛选（状态/年份）；下拉刷新 |
 | 统计 | Stats | 统计卡 + 堆叠柱状图（12/24/全部）+ 水电折线（金额/用量切换）+ 饼图（口径切换）+ 异常标记 |
 | 我的 | Settings | 提醒设置（全局开关/时间/提前天数）、导入历史账单（CSV/手动）、备份与恢复（iCloud 状态/手动导出 JSON/恢复）、合同附件入口、关于 |
@@ -238,3 +237,14 @@ app_settings KV 设置（通知开关/时间/提前天数组合等）
 - **筛选**：`ui/bills/bills_page.dart` 状态 Set 多选（all 互斥）+ 年份/合同 UI 层过滤，弹窗 `StatefulBuilder` 选中即刷新不关窗，应用/重置按钮。
 - **CSV 导出**：`data/export_service.dart::exportBillsCsv({int? contractId, int? year})` 加过滤参数，`_collectBillEntries` 同步（不传参保持全量向后兼容）；`ui/me/me_page.dart` 确认弹窗选范围后调用。
 - **验证**：`flutter --no-version-check analyze --no-pub` → No issues found；`flutter --no-version-check test --no-pub` → 137 项全通过（新增换表回归 1 + 换表 agent 2 + CSV agent 2）。
+
+## 12. 第二轮原型全量对齐（2026-12-07，feature/prototype-full-align）
+
+对照原型逐项补齐上一轮遗漏的次级页与弹窗交互，数据模型升容：
+
+- **数据模型**：`schemaVersion` 2→3；新增 `payment_day_history` 表（交租日版本化，下期生效）；`contracts` 增 `deposit_paid_date`；`bills` 增 `proof_path`。共 13 张表（原 `payment_proofs` 表设计取消，支付凭证改存 `bills.proof_path` 单字段，与实现一致）。`AppDatabase` 构造注入 `BillingRepository`，`changePaymentDay`/`adjustTerm` 尾部调 `recalcFutureBills` 重算未来未付账单。
+- **次级页/弹窗**：合同详情交租日行可点 → `_PaydaySheet`（1/15/20/月末 chips，下期生效）；押金弹窗补「缴纳日期」与 5 状态；新增 `_AttachmentsCard`（file_picker 选文件、按扩展名映射 mime、增删附件）；`_RenewSheet` 改「调整租期」（自然年月 + 可清空结束日）；室友卡加「管理分摊规则 ›」跳 `/contracts/:id/roommates`；新增 `/remind` 提醒设置页、`/contracts/:id/roommates` 室友分摊页。
+- **业务规则补齐**：`changePaymentDay` 写历史快照并校验 1~28/31；`adjustTerm`（续租/缩短）重算未来账期；`setRentMode`（整租/合租）；`upsertSplitRule`（perHead/ratio/fixed，ratio 合计校验）；附件 CRUD；`updateDeposit` 缴纳日期；`reminder_config`（提前档位 0~10 自定义、当天开关、逾期每日）；`ShareOptions`（月账单分享可隐藏合同标题/备注/调整，供室友版）。
+- **导出/恢复**：`exportBackup` 补导出 `payment_day_history`，恢复覆盖 13 表；`schemaVersion` 升 3。`buildMonthlyBillText` 修复无备注时输出 `📝 null` 的真实 bug（新测试暴露，先写失败测试再修）。
+- **验证**：`flutter --no-version-check test --no-pub` → **164 项全通过**；`flutter --no-version-check analyze --no-pub` → 0 error（11 条 info 为 lint 建议：use_build_context_synchronously / prefer_const / deprecated surfaceVariant / unused _modeLabel，不阻塞）。新增测试文件 `split_engine_test.dart`、`settings_repository_test.dart`，并为上述全部新功能补测试，遵循「新功能必带测试」铁律。
+- **已知不足**：① 无真机逐页截图回归（ACL 设备 `adb input tap` 点内容区无效，界面靠 widget 测试钉住）；② 提醒通知配置仅在 App 内生效，未做 iOS 真机通知排程验证；③ 合同附件 mime 为扩展名映射（非文件头探测）；④ `changePaymentDay` 无账期时 fallback 生效日 = 明天。
