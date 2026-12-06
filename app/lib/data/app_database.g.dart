@@ -66,6 +66,29 @@ class $ContractsTable extends Contracts
       type: DriftSqlType.int,
       requiredDuringInsert: false,
       defaultValue: const Constant(0));
+  static const VerificationMeta _depositStatusMeta =
+      const VerificationMeta('depositStatus');
+  @override
+  late final GeneratedColumnWithTypeConverter<DepositStatus, String>
+      depositStatus = GeneratedColumn<String>(
+              'deposit_status', aliasedName, false,
+              type: DriftSqlType.string,
+              requiredDuringInsert: false,
+              defaultValue: const Constant('held'))
+          .withConverter<DepositStatus>(
+              $ContractsTable.$converterdepositStatus);
+  static const VerificationMeta _depositReturnedCentsMeta =
+      const VerificationMeta('depositReturnedCents');
+  @override
+  late final GeneratedColumn<int> depositReturnedCents = GeneratedColumn<int>(
+      'deposit_returned_cents', aliasedName, true,
+      type: DriftSqlType.int, requiredDuringInsert: false);
+  static const VerificationMeta _depositNoteMeta =
+      const VerificationMeta('depositNote');
+  @override
+  late final GeneratedColumn<String> depositNote = GeneratedColumn<String>(
+      'deposit_note', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
   static const VerificationMeta _statusMeta = const VerificationMeta('status');
   @override
   late final GeneratedColumnWithTypeConverter<ContractDbStatus, String> status =
@@ -95,6 +118,9 @@ class $ContractsTable extends Contracts
         endDate,
         paymentDay,
         depositCents,
+        depositStatus,
+        depositReturnedCents,
+        depositNote,
         status,
         note,
         createdAt
@@ -154,6 +180,19 @@ class $ContractsTable extends Contracts
           depositCents.isAcceptableOrUnknown(
               data['deposit_cents']!, _depositCentsMeta));
     }
+    context.handle(_depositStatusMeta, const VerificationResult.success());
+    if (data.containsKey('deposit_returned_cents')) {
+      context.handle(
+          _depositReturnedCentsMeta,
+          depositReturnedCents.isAcceptableOrUnknown(
+              data['deposit_returned_cents']!, _depositReturnedCentsMeta));
+    }
+    if (data.containsKey('deposit_note')) {
+      context.handle(
+          _depositNoteMeta,
+          depositNote.isAcceptableOrUnknown(
+              data['deposit_note']!, _depositNoteMeta));
+    }
     context.handle(_statusMeta, const VerificationResult.success());
     if (data.containsKey('note')) {
       context.handle(
@@ -188,6 +227,13 @@ class $ContractsTable extends Contracts
           .read(DriftSqlType.int, data['${effectivePrefix}payment_day'])!,
       depositCents: attachedDatabase.typeMapping
           .read(DriftSqlType.int, data['${effectivePrefix}deposit_cents'])!,
+      depositStatus: $ContractsTable.$converterdepositStatus.fromSql(
+          attachedDatabase.typeMapping.read(
+              DriftSqlType.string, data['${effectivePrefix}deposit_status'])!),
+      depositReturnedCents: attachedDatabase.typeMapping.read(
+          DriftSqlType.int, data['${effectivePrefix}deposit_returned_cents']),
+      depositNote: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}deposit_note']),
       status: $ContractsTable.$converterstatus.fromSql(attachedDatabase
           .typeMapping
           .read(DriftSqlType.string, data['${effectivePrefix}status'])!),
@@ -203,6 +249,9 @@ class $ContractsTable extends Contracts
     return $ContractsTable(attachedDatabase, alias);
   }
 
+  static JsonTypeConverter2<DepositStatus, String, String>
+      $converterdepositStatus =
+      const EnumNameConverter<DepositStatus>(DepositStatus.values);
   static JsonTypeConverter2<ContractDbStatus, String, String> $converterstatus =
       const EnumNameConverter<ContractDbStatus>(ContractDbStatus.values);
 }
@@ -216,6 +265,9 @@ class ContractRow extends DataClass implements Insertable<ContractRow> {
   final DateTime endDate;
   final int paymentDay;
   final int depositCents;
+  final DepositStatus depositStatus;
+  final int? depositReturnedCents;
+  final String? depositNote;
   final ContractDbStatus status;
   final String? note;
   final DateTime createdAt;
@@ -228,6 +280,9 @@ class ContractRow extends DataClass implements Insertable<ContractRow> {
       required this.endDate,
       required this.paymentDay,
       required this.depositCents,
+      required this.depositStatus,
+      this.depositReturnedCents,
+      this.depositNote,
       required this.status,
       this.note,
       required this.createdAt});
@@ -244,6 +299,16 @@ class ContractRow extends DataClass implements Insertable<ContractRow> {
     map['end_date'] = Variable<DateTime>(endDate);
     map['payment_day'] = Variable<int>(paymentDay);
     map['deposit_cents'] = Variable<int>(depositCents);
+    {
+      map['deposit_status'] = Variable<String>(
+          $ContractsTable.$converterdepositStatus.toSql(depositStatus));
+    }
+    if (!nullToAbsent || depositReturnedCents != null) {
+      map['deposit_returned_cents'] = Variable<int>(depositReturnedCents);
+    }
+    if (!nullToAbsent || depositNote != null) {
+      map['deposit_note'] = Variable<String>(depositNote);
+    }
     {
       map['status'] =
           Variable<String>($ContractsTable.$converterstatus.toSql(status));
@@ -267,6 +332,13 @@ class ContractRow extends DataClass implements Insertable<ContractRow> {
       endDate: Value(endDate),
       paymentDay: Value(paymentDay),
       depositCents: Value(depositCents),
+      depositStatus: Value(depositStatus),
+      depositReturnedCents: depositReturnedCents == null && nullToAbsent
+          ? const Value.absent()
+          : Value(depositReturnedCents),
+      depositNote: depositNote == null && nullToAbsent
+          ? const Value.absent()
+          : Value(depositNote),
       status: Value(status),
       note: note == null && nullToAbsent ? const Value.absent() : Value(note),
       createdAt: Value(createdAt),
@@ -285,6 +357,11 @@ class ContractRow extends DataClass implements Insertable<ContractRow> {
       endDate: serializer.fromJson<DateTime>(json['endDate']),
       paymentDay: serializer.fromJson<int>(json['paymentDay']),
       depositCents: serializer.fromJson<int>(json['depositCents']),
+      depositStatus: $ContractsTable.$converterdepositStatus
+          .fromJson(serializer.fromJson<String>(json['depositStatus'])),
+      depositReturnedCents:
+          serializer.fromJson<int?>(json['depositReturnedCents']),
+      depositNote: serializer.fromJson<String?>(json['depositNote']),
       status: $ContractsTable.$converterstatus
           .fromJson(serializer.fromJson<String>(json['status'])),
       note: serializer.fromJson<String?>(json['note']),
@@ -303,6 +380,10 @@ class ContractRow extends DataClass implements Insertable<ContractRow> {
       'endDate': serializer.toJson<DateTime>(endDate),
       'paymentDay': serializer.toJson<int>(paymentDay),
       'depositCents': serializer.toJson<int>(depositCents),
+      'depositStatus': serializer.toJson<String>(
+          $ContractsTable.$converterdepositStatus.toJson(depositStatus)),
+      'depositReturnedCents': serializer.toJson<int?>(depositReturnedCents),
+      'depositNote': serializer.toJson<String?>(depositNote),
       'status': serializer
           .toJson<String>($ContractsTable.$converterstatus.toJson(status)),
       'note': serializer.toJson<String?>(note),
@@ -319,6 +400,9 @@ class ContractRow extends DataClass implements Insertable<ContractRow> {
           DateTime? endDate,
           int? paymentDay,
           int? depositCents,
+          DepositStatus? depositStatus,
+          Value<int?> depositReturnedCents = const Value.absent(),
+          Value<String?> depositNote = const Value.absent(),
           ContractDbStatus? status,
           Value<String?> note = const Value.absent(),
           DateTime? createdAt}) =>
@@ -331,6 +415,11 @@ class ContractRow extends DataClass implements Insertable<ContractRow> {
         endDate: endDate ?? this.endDate,
         paymentDay: paymentDay ?? this.paymentDay,
         depositCents: depositCents ?? this.depositCents,
+        depositStatus: depositStatus ?? this.depositStatus,
+        depositReturnedCents: depositReturnedCents.present
+            ? depositReturnedCents.value
+            : this.depositReturnedCents,
+        depositNote: depositNote.present ? depositNote.value : this.depositNote,
         status: status ?? this.status,
         note: note.present ? note.value : this.note,
         createdAt: createdAt ?? this.createdAt,
@@ -350,6 +439,14 @@ class ContractRow extends DataClass implements Insertable<ContractRow> {
       depositCents: data.depositCents.present
           ? data.depositCents.value
           : this.depositCents,
+      depositStatus: data.depositStatus.present
+          ? data.depositStatus.value
+          : this.depositStatus,
+      depositReturnedCents: data.depositReturnedCents.present
+          ? data.depositReturnedCents.value
+          : this.depositReturnedCents,
+      depositNote:
+          data.depositNote.present ? data.depositNote.value : this.depositNote,
       status: data.status.present ? data.status.value : this.status,
       note: data.note.present ? data.note.value : this.note,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
@@ -367,6 +464,9 @@ class ContractRow extends DataClass implements Insertable<ContractRow> {
           ..write('endDate: $endDate, ')
           ..write('paymentDay: $paymentDay, ')
           ..write('depositCents: $depositCents, ')
+          ..write('depositStatus: $depositStatus, ')
+          ..write('depositReturnedCents: $depositReturnedCents, ')
+          ..write('depositNote: $depositNote, ')
           ..write('status: $status, ')
           ..write('note: $note, ')
           ..write('createdAt: $createdAt')
@@ -375,8 +475,21 @@ class ContractRow extends DataClass implements Insertable<ContractRow> {
   }
 
   @override
-  int get hashCode => Object.hash(id, title, address, monthlyRentCents,
-      startDate, endDate, paymentDay, depositCents, status, note, createdAt);
+  int get hashCode => Object.hash(
+      id,
+      title,
+      address,
+      monthlyRentCents,
+      startDate,
+      endDate,
+      paymentDay,
+      depositCents,
+      depositStatus,
+      depositReturnedCents,
+      depositNote,
+      status,
+      note,
+      createdAt);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -389,6 +502,9 @@ class ContractRow extends DataClass implements Insertable<ContractRow> {
           other.endDate == this.endDate &&
           other.paymentDay == this.paymentDay &&
           other.depositCents == this.depositCents &&
+          other.depositStatus == this.depositStatus &&
+          other.depositReturnedCents == this.depositReturnedCents &&
+          other.depositNote == this.depositNote &&
           other.status == this.status &&
           other.note == this.note &&
           other.createdAt == this.createdAt);
@@ -403,6 +519,9 @@ class ContractsCompanion extends UpdateCompanion<ContractRow> {
   final Value<DateTime> endDate;
   final Value<int> paymentDay;
   final Value<int> depositCents;
+  final Value<DepositStatus> depositStatus;
+  final Value<int?> depositReturnedCents;
+  final Value<String?> depositNote;
   final Value<ContractDbStatus> status;
   final Value<String?> note;
   final Value<DateTime> createdAt;
@@ -415,6 +534,9 @@ class ContractsCompanion extends UpdateCompanion<ContractRow> {
     this.endDate = const Value.absent(),
     this.paymentDay = const Value.absent(),
     this.depositCents = const Value.absent(),
+    this.depositStatus = const Value.absent(),
+    this.depositReturnedCents = const Value.absent(),
+    this.depositNote = const Value.absent(),
     this.status = const Value.absent(),
     this.note = const Value.absent(),
     this.createdAt = const Value.absent(),
@@ -428,6 +550,9 @@ class ContractsCompanion extends UpdateCompanion<ContractRow> {
     required DateTime endDate,
     this.paymentDay = const Value.absent(),
     this.depositCents = const Value.absent(),
+    this.depositStatus = const Value.absent(),
+    this.depositReturnedCents = const Value.absent(),
+    this.depositNote = const Value.absent(),
     required ContractDbStatus status,
     this.note = const Value.absent(),
     this.createdAt = const Value.absent(),
@@ -445,6 +570,9 @@ class ContractsCompanion extends UpdateCompanion<ContractRow> {
     Expression<DateTime>? endDate,
     Expression<int>? paymentDay,
     Expression<int>? depositCents,
+    Expression<String>? depositStatus,
+    Expression<int>? depositReturnedCents,
+    Expression<String>? depositNote,
     Expression<String>? status,
     Expression<String>? note,
     Expression<DateTime>? createdAt,
@@ -458,6 +586,10 @@ class ContractsCompanion extends UpdateCompanion<ContractRow> {
       if (endDate != null) 'end_date': endDate,
       if (paymentDay != null) 'payment_day': paymentDay,
       if (depositCents != null) 'deposit_cents': depositCents,
+      if (depositStatus != null) 'deposit_status': depositStatus,
+      if (depositReturnedCents != null)
+        'deposit_returned_cents': depositReturnedCents,
+      if (depositNote != null) 'deposit_note': depositNote,
       if (status != null) 'status': status,
       if (note != null) 'note': note,
       if (createdAt != null) 'created_at': createdAt,
@@ -473,6 +605,9 @@ class ContractsCompanion extends UpdateCompanion<ContractRow> {
       Value<DateTime>? endDate,
       Value<int>? paymentDay,
       Value<int>? depositCents,
+      Value<DepositStatus>? depositStatus,
+      Value<int?>? depositReturnedCents,
+      Value<String?>? depositNote,
       Value<ContractDbStatus>? status,
       Value<String?>? note,
       Value<DateTime>? createdAt}) {
@@ -485,6 +620,9 @@ class ContractsCompanion extends UpdateCompanion<ContractRow> {
       endDate: endDate ?? this.endDate,
       paymentDay: paymentDay ?? this.paymentDay,
       depositCents: depositCents ?? this.depositCents,
+      depositStatus: depositStatus ?? this.depositStatus,
+      depositReturnedCents: depositReturnedCents ?? this.depositReturnedCents,
+      depositNote: depositNote ?? this.depositNote,
       status: status ?? this.status,
       note: note ?? this.note,
       createdAt: createdAt ?? this.createdAt,
@@ -518,6 +656,16 @@ class ContractsCompanion extends UpdateCompanion<ContractRow> {
     if (depositCents.present) {
       map['deposit_cents'] = Variable<int>(depositCents.value);
     }
+    if (depositStatus.present) {
+      map['deposit_status'] = Variable<String>(
+          $ContractsTable.$converterdepositStatus.toSql(depositStatus.value));
+    }
+    if (depositReturnedCents.present) {
+      map['deposit_returned_cents'] = Variable<int>(depositReturnedCents.value);
+    }
+    if (depositNote.present) {
+      map['deposit_note'] = Variable<String>(depositNote.value);
+    }
     if (status.present) {
       map['status'] = Variable<String>(
           $ContractsTable.$converterstatus.toSql(status.value));
@@ -542,6 +690,9 @@ class ContractsCompanion extends UpdateCompanion<ContractRow> {
           ..write('endDate: $endDate, ')
           ..write('paymentDay: $paymentDay, ')
           ..write('depositCents: $depositCents, ')
+          ..write('depositStatus: $depositStatus, ')
+          ..write('depositReturnedCents: $depositReturnedCents, ')
+          ..write('depositNote: $depositNote, ')
           ..write('status: $status, ')
           ..write('note: $note, ')
           ..write('createdAt: $createdAt')
@@ -4929,6 +5080,9 @@ typedef $$ContractsTableCreateCompanionBuilder = ContractsCompanion Function({
   required DateTime endDate,
   Value<int> paymentDay,
   Value<int> depositCents,
+  Value<DepositStatus> depositStatus,
+  Value<int?> depositReturnedCents,
+  Value<String?> depositNote,
   required ContractDbStatus status,
   Value<String?> note,
   Value<DateTime> createdAt,
@@ -4942,6 +5096,9 @@ typedef $$ContractsTableUpdateCompanionBuilder = ContractsCompanion Function({
   Value<DateTime> endDate,
   Value<int> paymentDay,
   Value<int> depositCents,
+  Value<DepositStatus> depositStatus,
+  Value<int?> depositReturnedCents,
+  Value<String?> depositNote,
   Value<ContractDbStatus> status,
   Value<String?> note,
   Value<DateTime> createdAt,
@@ -5105,6 +5262,18 @@ class $$ContractsTableFilterComposer
 
   ColumnFilters<int> get depositCents => $composableBuilder(
       column: $table.depositCents, builder: (column) => ColumnFilters(column));
+
+  ColumnWithTypeConverterFilters<DepositStatus, DepositStatus, String>
+      get depositStatus => $composableBuilder(
+          column: $table.depositStatus,
+          builder: (column) => ColumnWithTypeConverterFilters(column));
+
+  ColumnFilters<int> get depositReturnedCents => $composableBuilder(
+      column: $table.depositReturnedCents,
+      builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get depositNote => $composableBuilder(
+      column: $table.depositNote, builder: (column) => ColumnFilters(column));
 
   ColumnWithTypeConverterFilters<ContractDbStatus, ContractDbStatus, String>
       get status => $composableBuilder(
@@ -5321,6 +5490,17 @@ class $$ContractsTableOrderingComposer
       column: $table.depositCents,
       builder: (column) => ColumnOrderings(column));
 
+  ColumnOrderings<String> get depositStatus => $composableBuilder(
+      column: $table.depositStatus,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get depositReturnedCents => $composableBuilder(
+      column: $table.depositReturnedCents,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get depositNote => $composableBuilder(
+      column: $table.depositNote, builder: (column) => ColumnOrderings(column));
+
   ColumnOrderings<String> get status => $composableBuilder(
       column: $table.status, builder: (column) => ColumnOrderings(column));
 
@@ -5363,6 +5543,16 @@ class $$ContractsTableAnnotationComposer
 
   GeneratedColumn<int> get depositCents => $composableBuilder(
       column: $table.depositCents, builder: (column) => column);
+
+  GeneratedColumnWithTypeConverter<DepositStatus, String> get depositStatus =>
+      $composableBuilder(
+          column: $table.depositStatus, builder: (column) => column);
+
+  GeneratedColumn<int> get depositReturnedCents => $composableBuilder(
+      column: $table.depositReturnedCents, builder: (column) => column);
+
+  GeneratedColumn<String> get depositNote => $composableBuilder(
+      column: $table.depositNote, builder: (column) => column);
 
   GeneratedColumnWithTypeConverter<ContractDbStatus, String> get status =>
       $composableBuilder(column: $table.status, builder: (column) => column);
@@ -5581,6 +5771,9 @@ class $$ContractsTableTableManager extends RootTableManager<
             Value<DateTime> endDate = const Value.absent(),
             Value<int> paymentDay = const Value.absent(),
             Value<int> depositCents = const Value.absent(),
+            Value<DepositStatus> depositStatus = const Value.absent(),
+            Value<int?> depositReturnedCents = const Value.absent(),
+            Value<String?> depositNote = const Value.absent(),
             Value<ContractDbStatus> status = const Value.absent(),
             Value<String?> note = const Value.absent(),
             Value<DateTime> createdAt = const Value.absent(),
@@ -5594,6 +5787,9 @@ class $$ContractsTableTableManager extends RootTableManager<
             endDate: endDate,
             paymentDay: paymentDay,
             depositCents: depositCents,
+            depositStatus: depositStatus,
+            depositReturnedCents: depositReturnedCents,
+            depositNote: depositNote,
             status: status,
             note: note,
             createdAt: createdAt,
@@ -5607,6 +5803,9 @@ class $$ContractsTableTableManager extends RootTableManager<
             required DateTime endDate,
             Value<int> paymentDay = const Value.absent(),
             Value<int> depositCents = const Value.absent(),
+            Value<DepositStatus> depositStatus = const Value.absent(),
+            Value<int?> depositReturnedCents = const Value.absent(),
+            Value<String?> depositNote = const Value.absent(),
             required ContractDbStatus status,
             Value<String?> note = const Value.absent(),
             Value<DateTime> createdAt = const Value.absent(),
@@ -5620,6 +5819,9 @@ class $$ContractsTableTableManager extends RootTableManager<
             endDate: endDate,
             paymentDay: paymentDay,
             depositCents: depositCents,
+            depositStatus: depositStatus,
+            depositReturnedCents: depositReturnedCents,
+            depositNote: depositNote,
             status: status,
             note: note,
             createdAt: createdAt,

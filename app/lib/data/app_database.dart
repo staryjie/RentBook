@@ -29,10 +29,20 @@ class Contracts extends Table {
   DateTimeColumn get endDate => dateTime()(); // 租期结束
   IntColumn get paymentDay => integer().withDefault(const Constant(15))(); // 交租日 1~28
   IntColumn get depositCents => integer().withDefault(const Constant(0))(); // 押金（分）
+  // 押金状态（M5）：none=未收 / held=已收 / partial=部分退还 / returned=全额已退 / disputed=纠纷
+  // 默认值 held（存量合同押金都已收；新建时 UI 显式传 none/held）
+  TextColumn get depositStatus =>
+      textEnum<DepositStatus>().withDefault(const Constant('held'))();
+  IntColumn get depositReturnedCents =>
+      integer().nullable()(); // 已退还金额（分）
+  TextColumn get depositNote => text().nullable()(); // 押金备注（扣款说明等）
   TextColumn get status => textEnum<ContractDbStatus>()(); // active/ended
   TextColumn get note => text().nullable()();
   DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
 }
+
+/// 押金状态机（DESIGN.md 押金管理）：未收 → 已收 →（部分退还 | 全额已退 | 纠纷）
+enum DepositStatus { none, held, partial, returned, disputed }
 
 enum ContractDbStatus { active, ended }
 
@@ -192,9 +202,9 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(super.e);
 
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
 
-  // ============ 合同 CRUD（M1 最小实现） ============
+  // ============ 合同 CRUD ============
   //
   // drift 行类型为 ContractRow（@DataClassName），领域实体为 domain.Contract。
 
@@ -246,10 +256,25 @@ class AppDatabase extends _$AppDatabase {
         endDate: row.endDate,
         paymentDay: row.paymentDay,
         depositCents: row.depositCents,
+        depositStatus: row.depositStatus,
+        depositReturnedCents: row.depositReturnedCents,
+        depositNote: row.depositNote,
         status: row.status == ContractDbStatus.active
             ? domain.ContractStatus.active
             : domain.ContractStatus.ended,
         note: row.note,
+      );
+
+  @override
+  MigrationStrategy get migration => MigrationStrategy(
+        onUpgrade: (m, from, to) async {
+          // v1 → v2：押金状态/退还金额/备注（M5 押金管理）
+          if (from < 2) {
+            await m.addColumn(contracts, contracts.depositStatus);
+            await m.addColumn(contracts, contracts.depositReturnedCents);
+            await m.addColumn(contracts, contracts.depositNote);
+          }
+        },
       );
 }
 
