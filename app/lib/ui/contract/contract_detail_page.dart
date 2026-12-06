@@ -48,8 +48,9 @@ class _ContractDetailPageState extends ConsumerState<ContractDetailPage> {
               _OverviewCard(c: c),
               const SizedBox(height: 12),
               // 主操作：录读数计费（M6 冒烟补——此前详情页无入口直达 /bills/meter/:id）
+              // push 而非 go：录读数是根级全屏路由，go 会替换整个壳导致返回丢栈
               FilledButton.icon(
-                onPressed: () => context.go('/bills/meter/${c.id}'),
+                onPressed: () => context.push('/bills/meter/${c.id}'),
                 icon: const Icon(Icons.speed, size: 20),
                 label: const Text('录读数 · 生成本期账单'),
               ),

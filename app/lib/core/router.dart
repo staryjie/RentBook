@@ -21,6 +21,10 @@ import '../ui/contract/contract_detail_page.dart';
 import '../ui/home_shell.dart';
 
 /// 全局路由配置（navigatorKey 由 MaterialApp.router 提供）
+///
+/// 录读数页挂在根级（不带 Tab 栏）：该页是全屏操作页（输入+拍照+保存），
+/// 内容超长时底部 Tab 栏会把保存按钮裁剪成不可点（真机回归发现的缺陷），
+/// 改为根级全屏路由后由 AppBar 返回键回到账单详情。
 GoRouter buildRouter() => GoRouter(
       initialLocation: '/home',
       routes: [
@@ -39,12 +43,6 @@ GoRouter buildRouter() => GoRouter(
                   billId: int.parse(state.pathParameters['id']!),
                 ),
               ),
-              GoRoute(
-                path: '/bills/meter/:contractId',
-                builder: (_, state) => MeterEntryPage(
-                  contractId: int.parse(state.pathParameters['contractId']!),
-                ),
-              ),
             ]),
             StatefulShellBranch(routes: [
               GoRoute(path: '/stats', builder: (_, __) => const StatsPage()),
@@ -53,6 +51,12 @@ GoRouter buildRouter() => GoRouter(
               GoRoute(path: '/me', builder: (_, __) => const MePage()),
             ]),
           ],
+        ),
+        GoRoute(
+          path: '/bills/meter/:contractId',
+          builder: (_, state) => MeterEntryPage(
+            contractId: int.parse(state.pathParameters['contractId']!),
+          ),
         ),
         GoRoute(
           path: '/contracts/new',
