@@ -225,7 +225,7 @@ class BillingRepository {
     return existingBill.id;
   }
 
-  /// 账期内最近一条指定类型抄表
+  /// 账期内最近一条指定类型抄表（readingDate 相同时按 createdAt、id 倒序取最新）
   Future<MeterEvent?> _meterInPeriod(
       int contractId, MeterKind kind, BillingPeriod period) async {
     final rows = await (_db.select(_db.meterEvents)
@@ -233,7 +233,11 @@ class BillingRepository {
               t.contractId.equals(contractId) &
               t.kind.equalsValue(kind) &
               t.readingDate.isBetweenValues(period.periodStart, period.periodEnd))
-          ..orderBy([(t) => OrderingTerm.desc(t.readingDate)]))
+          ..orderBy([
+            (t) => OrderingTerm.desc(t.readingDate),
+            (t) => OrderingTerm.desc(t.createdAt),
+            (t) => OrderingTerm.desc(t.id), // 同秒插入取后一条（时间戳秒级精度）
+          ]))
         .get();
     return rows.isEmpty ? null : rows.first;
   }
@@ -292,13 +296,15 @@ class BillingRepository {
         .write(MeterEventsCompanion(photoPath: Value(filePath)));
   }
 
-  /// 重算当期账单（补录/修正入口；无已生成账单时为 no-op）
-  Future<void> recalcCurrentBill(int contractId) async {    final period = await currentPeriod(contractId);
+  /// 重算当期账单（补录/修正入口）
+  ///
+  /// 无已生成账单时：对当期调 [generateBill] 生成首张账单（录读数即出账，
+  /// 与录读数页「保存后自动并入当前账单」文案一致）。此前为 no-op，
+  /// 导致录读数后永远不出账单（真机冒烟发现的 bug）。
+  Future<void> recalcCurrentBill(int contractId) async {
+    final period = await currentPeriod(contractId);
     if (period == null) return;
-    final bill = await (_db.select(_db.bills)
-          ..where((t) => t.periodId.equals(period.id)))
-        .getSingleOrNull();
-    if (bill == null) return; // 未生成过账单 → 留给 generateBill
+    // bills.periodId 唯一（幂等 upsert 依赖），首张与重算都是 generateBill
     await generateBill(period.id);
   }
 
@@ -396,12 +402,21 @@ class BillingRepository {
   }
 
   /// 指定合同最近一条指定类型的抄表（不限账期，供录读数页显示"上期读数"）
-  Future<MeterEvent?> latestMeter(int contractId, MeterKind kind) {
-    return (_db.select(_db.meterEvents)
+  ///
+  /// 注意：同一天可能有多条抄表（补录/修正），不能 getSingleOrNull（多行会抛
+  /// StateError: Too many elements）；readingDate 相同（dayStart 同值）时按
+  /// createdAt、id 倒序兜底，保证取到最新一条。
+  Future<MeterEvent?> latestMeter(int contractId, MeterKind kind) async {
+    final rows = await (_db.select(_db.meterEvents)
           ..where((t) =>
               t.contractId.equals(contractId) & t.kind.equalsValue(kind))
-          ..orderBy([(t) => OrderingTerm.desc(t.readingDate)]))
-        .getSingleOrNull();
+          ..orderBy([
+            (t) => OrderingTerm.desc(t.readingDate),
+            (t) => OrderingTerm.desc(t.createdAt),
+            (t) => OrderingTerm.desc(t.id), // 同秒插入取后一条（时间戳秒级精度）
+          ]))
+        .get();
+    return rows.isEmpty ? null : rows.first;
   }
 
   /// 当前生效单价（元/单位；无价格历史时返回 0，页面显示为待设置）

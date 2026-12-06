@@ -90,7 +90,10 @@ class _HeroCard extends ConsumerWidget {
     final days = next.$2;
     final leftDays = contract.daysUntilEnd(now);
 
-    return Container(
+    return InkWell(
+      onTap: () => GoRouter.of(context).go('/contracts/${contract.id}'),
+      borderRadius: BorderRadius.circular(18),
+      child: Container(
       margin: const EdgeInsets.fromLTRB(16, 8, 16, 12),
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
@@ -225,6 +228,7 @@ class _HeroCard extends ConsumerWidget {
             },
           ),
         ],
+      ),
       ),
     );
   }

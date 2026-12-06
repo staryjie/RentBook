@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Rentbook</string>
+	<string>RentBook</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -24,6 +24,13 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<!-- 权限用途说明（RentBook 真机冒烟轮补齐，App Store 审核必填） -->
+	<key>NSCameraUsageDescription</key>
+	<string>用于拍摄水表/电表读数照片并叠加时间水印存证</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>用于从相册选择读数照片与转账/打款截图存证</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>用于将账单照片保存到相册</string>
 	<key>UILaunchStoryboardName</key>
 	<string>LaunchScreen</string>
 	<key>UIMainStoryboardFile</key>

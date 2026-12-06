@@ -126,6 +126,54 @@ void main() {
     );
   });
 
+  test('首次录读数（无已生成账单）→ 自动生成当期账单', () async {
+    // 回归：此前 recalcCurrentBill 在无账单时 no-op，录读数后永远不出账单
+    final id = await seedContract();
+    await repo.ensurePeriods(id, lookAheadDays: 0);
+    // 不先 generateBill，直接抄表（真机冒烟路径）
+    await repo.recordMeterEvent(
+      contractId: id,
+      kind: MeterKind.water,
+      reading: 1086.4,
+      previousReading: 1075.6,
+    );
+    final period = await repo.currentPeriod(id);
+    final bill = await (db.select(db.bills)
+          ..where((t) => t.periodId.equals(period!.id)))
+        .getSingleOrNull();
+    expect(bill, isNotNull, reason: '录读数后应自动生成当期账单');
+    expect(bill!.waterCents, 5940); // 10.8 × 5.5
+    expect(bill.rentCents, 260000);
+  });
+
+  test('同日两条抄表 → latestMeter 取最新一条，不抛 Too many elements', () async {
+    // 回归：latestMeter 原用 getSingleOrNull，同日多条抄表抛 StateError
+    // （真机冒烟：今日补录两条水表 → 录读数页直接报「Bad state: Too many elements」）
+    final id = await seedContract();
+    await repo.recordMeterEvent(
+      contractId: id,
+      kind: MeterKind.water,
+      reading: 1086.4,
+      previousReading: 1075.6,
+    );
+    await repo.recordMeterEvent(
+      contractId: id,
+      kind: MeterKind.water,
+      reading: 1097.0,
+      previousReading: 1086.4,
+    );
+    final latest = await repo.latestMeter(id, MeterKind.water);
+    expect(latest, isNotNull);
+    expect(latest!.reading, 1097.0); // 取 readingDate 倒序第一条
+    // 录读数页保存链路（内部调 latestMeter）不再抛错
+    await repo.recordMeterEvent(
+      contractId: id,
+      kind: MeterKind.water,
+      reading: 1100.0,
+      previousReading: 1097.0,
+    );
+  });
+
   test('固定项计入账单（active 且已生效）', () async {
     final id = await seedContract();
     await db.into(db.fixedFees).insert(FixedFeesCompanion.insert(
