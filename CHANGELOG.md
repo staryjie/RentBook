@@ -7,9 +7,18 @@
 
 ### 计划中
 
-- 真机冒烟与权限补齐（相机/相册/通知权限声明，iOS Info.plist / Android Manifest）
 - 历史账单导入落地（CSV 列映射预览 + 手动补录）
 - iOS 打包（GitHub Actions macOS runner 或自有 macOS 环境）
+
+### 修复（真机冒烟 · 2026-12-06）
+
+- 录读数后不出账单：`recalcCurrentBill` 无已生成账单时原为 no-op，改为自动生成首张账单
+- 同日多条抄表抛 `Too many elements`：`latestMeter` 改为三级倒序取最新一条（readingDate/createdAt/id）
+- 首页暂态白屏：提醒引导自建数据库与全局单例双连接，复用 `appDatabaseProvider`
+- 读数/用量浮点尾巴（如 10.599999999999909）→ `toStringAsFixed(1)`
+- 权限声明补齐：Android（相机/媒体图片/通知/精确闹钟 + rentbook:// 深链）与 iOS（相机/相册用途说明）
+- 真机 SQLite 无法加载：补 `sqlite3_flutter_libs`
+- 合同详情补「录读数 · 生成本期账单」主入口；首页卡片可点击进入合同详情
 
 ## [0.1.0] - 2026-12-06
 
