@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../data/app_database.dart';
 import '../data/billing_repository.dart';
 import '../data/contract_repository.dart';
+import '../data/export_service.dart';
 import '../domain/contract.dart';
 
 /// 全局数据库单例；测试里可用 ProviderScope(overrides: [appDatabaseProvider.overrideWithValue(...)])
@@ -28,6 +29,12 @@ final Provider<BillingRepository> billingRepositoryProvider =
 final Provider<ContractRepository> contractRepositoryProvider =
     Provider<ContractRepository>((ref) {
   return ContractRepository(ref.watch(appDatabaseProvider));
+});
+
+/// 导出与备份服务（CSV/月账单/JSON 备份恢复，M6）
+final Provider<ExportService> exportServiceProvider =
+    Provider<ExportService>((ref) {
+  return ExportService(ref.watch(appDatabaseProvider));
 });
 
 /// 合同列表流（进行中在前，创建时间倒序）
