@@ -261,6 +261,81 @@ void main() {
           await (db.select(db.bills)..where((t) => t.contractId.equals(id))).get();
       expect(bills.single.status, BillDbStatus.pending);
     });
+
+    group('M8 抄表读数写入 meter_events', () {
+      test('单月带读数 → 写入水/电两条事件（previousReading=0，抄表日=月末）', () async {
+        final id = await seedContract();
+        await svc.writeImport(id, [
+          ImportRow(
+            month: DateTime(2026, 7),
+            rentCents: 260000,
+            waterMeterReading: 1020.5,
+            elecMeterReading: 4400,
+          ),
+        ]);
+        final events = await (db.select(db.meterEvents)
+              ..where((t) => t.contractId.equals(id)))
+            .get();
+        expect(events.length, 2);
+        final water = events.firstWhere((e) => e.kind == MeterKind.water);
+        expect(water.reading, 1020.5);
+        expect(water.previousReading, 0, reason: '无更早历史读数，基线 0');
+        expect(water.readingDate, DateTime(2026, 7, 31), reason: '抄表日=导入月月末');
+        expect(water.note, '历史导入');
+        final elec = events.firstWhere((e) => e.kind == MeterKind.electricity);
+        expect(elec.reading, 4400);
+        expect(elec.previousReading, 0);
+      });
+
+      test('读数链推导：六月读数 1000 → 七月 previousReading=1000', () async {
+        final id = await seedContract();
+        await svc.writeImport(id, [
+          ImportRow(
+              month: DateTime(2026, 6),
+              rentCents: 260000,
+              waterMeterReading: 1000),
+          ImportRow(
+              month: DateTime(2026, 7),
+              rentCents: 260000,
+              waterMeterReading: 1010.6),
+        ]);
+        final events = await (db.select(db.meterEvents)
+              ..where((t) => t.contractId.equals(id) &
+                  t.kind.equalsValue(MeterKind.water)))
+            .get();
+        expect(events.length, 2);
+        final june = events.firstWhere((e) => e.readingDate.month == 6);
+        final july = events.firstWhere((e) => e.readingDate.month == 7);
+        expect(june.previousReading, 0);
+        expect(july.previousReading, 1000, reason: '读数链：上一条期末读数');
+        expect(july.reading, 1010.6);
+      });
+
+      test('不填读数 → 不写 meter_events（纯账单行兼容）', () async {
+        final id = await seedContract();
+        await svc.writeImport(id, [
+          ImportRow(month: DateTime(2026, 7), rentCents: 260000),
+        ]);
+        final events = await (db.select(db.meterEvents)
+              ..where((t) => t.contractId.equals(id)))
+            .get();
+        expect(events, isEmpty);
+      });
+
+      test('跳过的重复月不写读数（已有账单的月份原样保留）', () async {
+        final id = await seedContract();
+        final row = ImportRow(
+            month: DateTime(2026, 7),
+            rentCents: 260000,
+            waterMeterReading: 999);
+        expect(await svc.writeImport(id, [row]), 1);
+        expect(await svc.writeImport(id, [row]), 0); // 第二次整体跳过
+        final events = await (db.select(db.meterEvents)
+              ..where((t) => t.contractId.equals(id)))
+            .get();
+        expect(events.length, 1, reason: '重复写入被跳过，读数不重复');
+      });
+    });
   });
 
   group('端到端：CSV → 预览 → 写入', () {

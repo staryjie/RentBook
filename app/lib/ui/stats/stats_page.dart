@@ -347,9 +347,11 @@ class _TrendCardState extends State<_TrendCard> {
           sideTitles: SideTitles(
             showTitles: true,
             reservedSize: 26,
+            interval: 1, // 真机回归：不设 interval 时 fl_chart 在 x=0 两侧各画一次标签，月份重复
             getTitlesWidget: (v, _) {
               final i = v.toInt();
               if (i < 0 || i >= points.length) return const SizedBox.shrink();
+              if ((v - i).abs() > 0.01) return const SizedBox.shrink();
               if (points.length > 6 && i % 2 != 0 && i != points.length - 1) {
                 return const SizedBox.shrink();
               }
