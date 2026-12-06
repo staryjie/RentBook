@@ -6,6 +6,14 @@ library;
 
 import '../../data/app_database.dart' show DepositStatus, RentMode;
 
+/// 交租日候选：1~28 任意一天 + 月末（31）。
+/// 29/30 不单列，避免让用户在「固定日/月末」之间产生歧义（FEATURES.md F-07）。
+const List<int> paymentDayOptions = <int>[
+  1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14,
+  15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28,
+  31,
+];
+
 class Contract {
   const Contract({
     required this.id,
@@ -115,14 +123,19 @@ class Contract {
 
   /// 距下一个交租日的天数与日期（用于首页倒计时条）
   (DateTime, int) nextPaymentDate(DateTime now) {
-    var candidate = DateTime(now.year, now.month, paymentDay);
-    if (candidate.isBefore(DateTime(now.year, now.month, now.day))) {
-      candidate = DateTime(now.year, now.month + 1, paymentDay);
+    final today = DateTime(now.year, now.month, now.day);
+    DateTime clamped(int year, int month) {
+      final last = DateTime(year, month + 1, 0).day;
+      return DateTime(year, month, paymentDay > last ? last : paymentDay);
     }
-    return (
-      candidate,
-      candidate.difference(DateTime(now.year, now.month, now.day)).inDays,
-    );
+
+    var candidate = clamped(now.year, now.month);
+    if (candidate.isBefore(today)) {
+      candidate = now.month == 12
+          ? clamped(now.year + 1, 1)
+          : clamped(now.year, now.month + 1);
+    }
+    return (candidate, candidate.difference(today).inDays);
   }
 }
 

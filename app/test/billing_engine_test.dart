@@ -17,6 +17,18 @@ void main() {
     test('跨年（12-15 +1 → 1-15）', () {
       expect(addMonthsSameDay(d('2026-12-15'), 1), d('2027-01-15'));
     });
+    test('月末（31）交租：2 月首期取 2-28，下一期回到 3-31（F-07）', () {
+      final monthly = buildPeriods(
+        startDate: d('2026-01-31'),
+        endDate: d('2026-12-31'),
+        paymentDay: 31,
+        today: d('2026-04-01'),
+        lookAheadDays: 0,
+      );
+      expect(monthly[0].dueDate, d('2026-01-31'));
+      expect(monthly[1].dueDate, d('2026-02-28'));
+      expect(monthly[2].dueDate, d('2026-03-31'));
+    });
   });
 
   group('buildPeriods（合同 2026-11-14 起，交租日 15）', () {

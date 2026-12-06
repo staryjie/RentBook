@@ -12,6 +12,7 @@ import 'package:drift/drift.dart' show Value;
 import '../../core/money.dart';
 import '../../data/app_database.dart';
 import '../../providers/providers.dart';
+import 'payment_day_picker.dart';
 
 /// 合同编辑页（/contracts/new 新建 · /contracts/:id/edit 编辑）
 class ContractEditPage extends ConsumerStatefulWidget {
@@ -131,26 +132,28 @@ class _ContractEditPageState extends ConsumerState<ContractEditPage> {
       final elecPrice = double.tryParse(_elec.text) ?? 1.2;
 
       if (widget.contractId == null) {
-        // ---- 新建 ----
-        final contractId = await db.createContract(ContractsCompanion.insert(
-          title: _title.text.trim(),
-          address:
-              Value(_address.text.trim().isEmpty ? null : _address.text.trim()),
-          monthlyRentCents: rentCents,
-          startDate: _startDate,
-          endDate: _endDate,
-          paymentDay: Value(_paymentDay),
-          depositCents: Value(depositCents),
-          status: ContractDbStatus.active,
-        ));
-        // 价格史：与合同同时落库（调价不回溯的起点记录）
-        await db.into(db.priceHistory).insert(PriceHistoryCompanion.insert(
-              contractId: contractId,
-              monthlyRentCents: rentCents,
-              waterUnitPrice: waterPrice,
-              elecUnitPrice: elecPrice,
-              effectiveFrom: _startDate,
-            ));
+        // ---- 新建 ----（F-02：唯一进行中合同校验 + 合同/价格史事务落库在仓库层）
+        try {
+          await ref.read(contractRepositoryProvider).createContract(
+                title: _title.text.trim(),
+                address: _address.text.trim().isEmpty
+                    ? null
+                    : _address.text.trim(),
+                monthlyRentCents: rentCents,
+                startDate: _startDate,
+                endDate: _endDate,
+                paymentDay: _paymentDay,
+                depositCents: depositCents,
+                waterUnitPrice: waterPrice,
+                elecUnitPrice: elecPrice,
+              );
+        } on ArgumentError catch (e) {
+          if (mounted) {
+            ScaffoldMessenger.of(context)
+                .showSnackBar(SnackBar(content: Text(e.message.toString())));
+          }
+          return;
+        }
       } else {
         // ---- 编辑：基础信息局部更新 + 价格变更走 changePrice（自下期生效） ----
         final id = widget.contractId!;
@@ -596,21 +599,8 @@ class _PaymentDayPicker extends StatelessWidget {
   final ValueChanged<int> onChanged;
 
   @override
-  Widget build(BuildContext context) => InputDecorator(
-        decoration: const InputDecoration(labelText: '交租日（每月）'),
-        child: Wrap(
-          spacing: 6,
-          runSpacing: 6,
-          children: [
-            for (final d in const [1, 15, 20, 31])
-              ChoiceChip(
-                label: Text(d == 31 ? '月末（31）' : '$d日'),
-                selected: value == d,
-                onSelected: (_) => onChanged(d),
-              ),
-          ],
-        ),
-      );
+  Widget build(BuildContext context) =>
+      PaymentDayPicker(value: value, onChanged: onChanged);
 }
 
 class _StepIndicator extends StatelessWidget {

@@ -328,4 +328,47 @@ void main() {
           DateTime(2026, 1, 10));
     });
   });
+
+  group('进行中合同全局唯一（F-02）', () {
+    test('已有进行中合同 → createContract 抛 ArgumentError，且不写价格史', () async {
+      // setUp 已建一份 active；再建第二份必须被拒。
+      expect(
+        () => repo.createContract(
+          title: '第二份进行中合同',
+          monthlyRentCents: 300000,
+          startDate: DateTime(2026, 2, 1),
+          endDate: DateTime(2026, 12, 31),
+        ),
+        throwsA(isA<ArgumentError>().having(
+          (e) => e.message.toString(),
+          'message',
+          contains('进行中'),
+        )),
+      );
+      final contracts = await db.watchContracts().first;
+      expect(contracts.where((c) => c.status == ContractStatus.active),
+          hasLength(1));
+      final history = await repo.priceHistory(contractId);
+      expect(history, hasLength(1), reason: '被拒的创建不得留下价格史');
+    });
+
+    test('结束旧合同后可新建，且初始价格史随合同一起落库', () async {
+      await db.endContract(contractId);
+      final id = await repo.createContract(
+        title: '新合同',
+        monthlyRentCents: 300000,
+        startDate: DateTime(2027, 1, 1),
+        endDate: DateTime(2027, 12, 31),
+        paymentDay: 20,
+        waterUnitPrice: 6.0,
+        elecUnitPrice: 1.3,
+      );
+      expect((await db.getContract(id))!.title, '新合同');
+      final price = await repo.currentPrice(id);
+      expect(price!.monthlyRentCents, 300000);
+      expect(price.waterUnitPrice, 6.0);
+      expect(price.elecUnitPrice, 1.3);
+      expect(await repo.activeContract(), isNotNull);
+    });
+  });
 }

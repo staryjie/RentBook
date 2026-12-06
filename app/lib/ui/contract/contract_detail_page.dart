@@ -5,17 +5,22 @@
 /// 危险区（结束合同 / 续租）。
 library;
 
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../../core/money.dart';
 import '../../core/theme.dart';
 import '../../core/palette.dart';
 import '../../data/app_database.dart';
+import '../../domain/attachment.dart';
 import '../../domain/contract.dart';
 import '../../providers/providers.dart';
+import 'payment_day_picker.dart';
 
 /// 合同详情页（/contracts/:id）
 class ContractDetailPage extends ConsumerStatefulWidget {
@@ -715,11 +720,25 @@ class _AttachmentsCardState extends ConsumerState<_AttachmentsCard> {
                           ],
                         ),
                       ),
-                      TextButton(
-                        onPressed: () => _remove(a),
-                        child: const Text('删除',
-                            style: TextStyle(color: Color(0xFFFF3B30))),
-                      ),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              TextButton(
+                                onPressed: () => _preview(a),
+                                child: const Text('预览'),
+                              ),
+                              TextButton(
+                                onPressed: () => _export(a),
+                                child: const Text('导出'),
+                              ),
+                              TextButton(
+                                onPressed: () => _remove(a),
+                                child: const Text('删除',
+                                    style:
+                                        TextStyle(color: Color(0xFFFF3B30))),
+                              ),
+                            ],
+                          ),
                     ],
                   ),
                 ),
@@ -760,6 +779,66 @@ class _AttachmentsCardState extends ConsumerState<_AttachmentsCard> {
     }
   }
 
+  /// 预览：图片在应用内全屏查看；PDF/Office 走系统分享（导出原件）。
+  Future<void> _preview(Attachment a) async {
+    if (!isPreviewableImage(a.mimeType)) {
+      await _export(a);
+      return;
+    }
+    final file = File(a.filePath);
+    if (!file.existsSync()) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('附件文件已不存在，可能已被系统清理')));
+      }
+      return;
+    }
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => Dialog.fullscreen(
+        child: Column(
+          children: [
+            AppBar(
+              title: Text(_fileName(a.filePath)),
+              leading: IconButton(
+                icon: const Icon(Icons.close),
+                onPressed: () => Navigator.pop(ctx),
+              ),
+            ),
+            Expanded(
+              child: InteractiveViewer(
+                child: Center(child: Image.file(file)),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 导出原件：通过系统分享面板发送原始文件（不上传云端，隐私本地处理）。
+  Future<void> _export(Attachment a) async {
+    final file = File(a.filePath);
+    if (!file.existsSync()) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('附件文件已不存在，可能已被系统清理')));
+      }
+      return;
+    }
+    try {
+      await SharePlus.instance.share(ShareParams(
+        files: [XFile(a.filePath, mimeType: a.mimeType)],
+        subject: _fileName(a.filePath),
+      ));
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('导出失败：$e')));
+      }
+    }
+  }
+
   Future<void> _remove(Attachment a) async {
     final confirmed = await showDialog<bool>(
       context: context,
@@ -791,34 +870,9 @@ class _AttachmentsCardState extends ConsumerState<_AttachmentsCard> {
     }
   }
 
-  String _fileName(String path) {
-    final parts = path.split(RegExp(r'[\\/]')).where((s) => s.isNotEmpty).toList();
-    return parts.isEmpty ? '附件' : parts.last;
-  }
+  String _fileName(String path) => attachmentFileName(path);
 
-  String _mimeType(PlatformFile file) {
-    switch (file.extension?.toLowerCase()) {
-      case 'pdf':
-        return 'application/pdf';
-      case 'jpg':
-      case 'jpeg':
-        return 'image/jpeg';
-      case 'png':
-        return 'image/png';
-      case 'doc':
-        return 'application/msword';
-      case 'docx':
-        return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
-      case 'xls':
-        return 'application/vnd.ms-excel';
-      case 'xlsx':
-        return 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-      case 'txt':
-        return 'text/plain';
-      default:
-        return 'application/octet-stream';
-    }
-  }
+  String _mimeType(PlatformFile file) => attachmentMimeType(file.extension);
 }
 
 // ============ 通用分区卡 ============
@@ -1689,8 +1743,6 @@ class _PaydaySheet extends ConsumerStatefulWidget {
 }
 
 class _PaydaySheetState extends ConsumerState<_PaydaySheet> {
-  static const _dayOptions = <int>[1, 15, 20, 31];
-
   late int _paymentDay;
   DateTime? _effectiveFrom;
   bool _saving = false;
@@ -1738,19 +1790,9 @@ class _PaydaySheetState extends ConsumerState<_PaydaySheet> {
           const Text('从下一个账期起生效',
               style: TextStyle(fontSize: 12, color: Color(0xFF8E8E93))),
           const SizedBox(height: 12),
-          const Text('每月交租日',
-              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            children: [
-              for (final day in _dayOptions)
-                ChoiceChip(
-                  label: Text(_dayLabel(day)),
-                  selected: _paymentDay == day,
-                  onSelected: (_) => setState(() => _paymentDay = day),
-                ),
-            ],
+          PaymentDayPicker(
+            value: _paymentDay,
+            onChanged: (d) => setState(() => _paymentDay = d),
           ),
           const SizedBox(height: 12),
           Text(
@@ -1812,8 +1854,6 @@ class _PaydaySheetState extends ConsumerState<_PaydaySheet> {
       if (mounted) setState(() => _saving = false);
     }
   }
-
-  String _dayLabel(int day) => day == 31 ? '月末（31）' : '$day 日';
 
   String _formatDate(DateTime d) =>
       '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';

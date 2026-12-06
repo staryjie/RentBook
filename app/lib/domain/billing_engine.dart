@@ -100,10 +100,11 @@ List<PeriodRange> buildPeriods({
 
 /// 首个交租日
 DateTime _firstDueDate(DateTime start, int paymentDay) {
-  // 当月的 paymentDay；若早于开始日（如 11-14 开始、交租日 15 号：当月 15 >= 14 ✓；
-  // 但 11-20 开始、交租日 15 号：当月 15 已过 → 顺延下月）
-  final sameMonth = DateTime(start.year, start.month, paymentDay);
-  return sameMonth.isBefore(start) ? addMonthsSameDay(start, 1).withDayClamped(paymentDay) : sameMonth;
+  // 当月同日；月末（31）/小月按当月最后一天收敛，避免 DateTime 溢出到下个月。
+  final sameMonth = start.withDayClamped(paymentDay);
+  return sameMonth.isBefore(start)
+      ? addMonthsSameDay(start, 1).withDayClamped(paymentDay)
+      : sameMonth;
 }
 
 extension on DateTime {

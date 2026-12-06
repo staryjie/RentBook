@@ -37,6 +37,33 @@ void main() {
       expect(date, DateTime(2026, 12, 15));
       expect(days, 0);
     });
+
+    test('月末（31）在 2 月自动取当月最后一天（F-07）', () {
+      final (date, days) = _c(DateTime(2026, 12, 31), paymentDay: 31)
+          .nextPaymentDate(DateTime(2026, 2, 10));
+      expect(date, DateTime(2026, 2, 28));
+      expect(days, 18);
+    });
+
+    test('月末（31）跨年边界：12-31 当天即交租日；次日顺延到次年 1-31', () {
+      final (sameDay, _) = _c(DateTime(2027, 12, 31), paymentDay: 31)
+          .nextPaymentDate(DateTime(2026, 12, 31));
+      expect(sameDay, DateTime(2026, 12, 31));
+      final (next, _) = _c(DateTime(2027, 12, 31), paymentDay: 31)
+          .nextPaymentDate(DateTime(2027, 1, 1));
+      expect(next, DateTime(2027, 1, 31));
+    });
+  });
+
+  group('交租日候选（F-07）', () {
+    test('覆盖 1~28 任意天数与月末 31，不含 29/30', () {
+      expect(paymentDayOptions.first, 1);
+      expect(paymentDayOptions.last, 31);
+      expect(paymentDayOptions, contains(28));
+      expect(paymentDayOptions, isNot(contains(29)));
+      expect(paymentDayOptions, isNot(contains(30)));
+      expect(paymentDayOptions.length, 29);
+    });
   });
 
   group('daysUntilEnd', () {

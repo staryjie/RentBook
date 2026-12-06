@@ -11,6 +11,7 @@ library;
 
 import 'package:drift/drift.dart';
 
+import '../domain/contract.dart' as domain;
 import 'app_database.dart';
 import 'billing_repository.dart';
 
@@ -23,6 +24,67 @@ class ContractRepository {
 
   /// 交租日/租期调整后收回未来账期重算（由 providers 注入；测试可不注入）
   final BillingRepository? _billing;
+
+  // ============ 新建（全局唯一进行中合同，F-02） ============
+
+  /// 当前进行中合同（全局至多一份）
+  Future<domain.Contract?> activeContract() async {
+    final contracts = await _db.watchContracts().first;
+    for (final c in contracts) {
+      if (c.status == domain.ContractStatus.active) return c;
+    }
+    return null;
+  }
+
+  /// 新建合同 + 初始价格史（事务落库）
+  ///
+  /// 全局只允许一份进行中合同：已有 active 时抛 ArgumentError，
+  /// 调用方应先引导用户结束旧合同。价格史与合同同一事务，避免半途落库。
+  Future<int> createContract({
+    required String title,
+    required int monthlyRentCents,
+    required DateTime startDate,
+    required DateTime endDate,
+    String? address,
+    int paymentDay = 15,
+    RentMode rentMode = RentMode.shared,
+    int depositCents = 0,
+    double waterUnitPrice = 5.5,
+    double elecUnitPrice = 1.2,
+  }) async {
+    if (paymentDay < 1 || paymentDay > 31) {
+      throw ArgumentError('交租日必须在 1~31（31=月末）之间');
+    }
+    if (!endDate.isAfter(startDate)) {
+      throw ArgumentError('结束日必须晚于开始日');
+    }
+    final active = await activeContract();
+    if (active != null) {
+      throw ArgumentError(
+          '已有进行中合同「${active.title}」，请先结束当前合同再新建');
+    }
+    return _db.transaction(() async {
+      final id = await _db.createContract(ContractsCompanion.insert(
+        title: title,
+        address: Value(address),
+        monthlyRentCents: monthlyRentCents,
+        startDate: startDate,
+        endDate: endDate,
+        paymentDay: Value(paymentDay),
+        rentMode: Value(rentMode),
+        depositCents: Value(depositCents),
+        status: ContractDbStatus.active,
+      ));
+      await _db.into(_db.priceHistory).insert(PriceHistoryCompanion.insert(
+            contractId: id,
+            monthlyRentCents: monthlyRentCents,
+            waterUnitPrice: waterUnitPrice,
+            elecUnitPrice: elecUnitPrice,
+            effectiveFrom: startDate,
+          ));
+      return id;
+    });
+  }
 
   // ============ 价格（调价不回溯） ============
 
