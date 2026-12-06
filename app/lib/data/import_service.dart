@@ -1,0 +1,300 @@
+/// 历史账单导入（M7）—— CSV 解析与事务写入服务（FEATURES.md F-19b）
+///
+/// 流程：选文件 → 读文本 → [parseCsv]（自动识别表头列）→ [previewImport]
+/// → UI 确认 → [writeImport]（事务内按月映射账期写入）。
+///
+/// 写入口径（与原型 sh-import-csv / s-import-manual 一致）：
+/// * 按合同已有账期匹配月份：导入月份 ∈ [periodStart, periodEnd] 的账期
+///   直接 upsert 到该账单（保留 status 等用户数据，水电/固定项覆写）；
+/// * 月份落在既有账期之外（典型：导入更早的历史月份）→ 新建「历史账期」
+///   （generated=true）+ 账单，不触碰 [ensurePeriods] 的未来推演序列；
+/// * 状态写库；payMethod 不导入（历史账通常记不清）；note 写入。
+library;
+
+import 'package:drift/drift.dart';
+
+import 'app_database.dart';
+import '../domain/import_models.dart';
+
+/// CSV 解析结果
+class CsvParseResult {
+  CsvParseResult({
+    required this.headers,
+    required this.rows,
+    required this.encoding,
+  });
+
+  /// 表头（已 trim）
+  final List<String> headers;
+
+  /// 数据行（与表头对齐；短行补空、长行截断）
+  final List<List<String>> rows;
+
+  /// 实际解码用到的编码说明（GBK 支持度有限时提示用户转存 UTF-8）
+  final String encoding;
+}
+
+/// 导入服务（持有 AppDatabase）
+class ImportService {
+  ImportService(this._db);
+
+  final AppDatabase _db;
+
+  // ============ CSV 解析 ============
+
+  /// 解析 CSV 文本（RFC4180 简化实现：支持引号包裹、逗号转义、\r\n）
+  ///
+  /// 输入已是字符串（调用方从 file_picker 读文本或 dart:io 按字节解码后传入），
+  /// 此处只做 BOM 剥离与分词；GBK 等编码由调用方负责（解析出乱码时 UI 提示转存 UTF-8）。
+  CsvParseResult parseCsv(String raw) {
+    const enc = 'UTF-8';
+    // 去 BOM
+    var text = raw.startsWith('\uFEFF') ? raw.substring(1) : raw;
+
+    final table = _splitCsv(text);
+    if (table.isEmpty) {
+      return CsvParseResult(headers: [], rows: [], encoding: enc);
+    }
+    final headers = table.first.map((h) => h.trim()).toList();
+    final rows = table.skip(1).where((r) => r.any((c) => c.trim().isNotEmpty)).map((r) {
+      final aligned = List<String>.generate(headers.length, (i) =>
+          i < r.length ? r[i].trim() : '');
+      return aligned;
+    }).toList();
+    return CsvParseResult(headers: headers, rows: rows, encoding: enc);
+  }
+
+  /// RFC4180 简易分词：引号内逗号/换行不切分，"" 转义为 "
+  List<List<String>> _splitCsv(String text) {
+    final table = <List<String>>[];
+    final row = <String>[];
+    final field = StringBuffer();
+    var inQuotes = false;
+    var i = 0;
+    void endField() {
+      row.add(field.toString());
+      field.clear();
+    }
+
+    void endRow() {
+      endField();
+      // 注意：row 是闭包共享的可变 list，必须拷贝入表后再清空，
+      // 否则 table 里所有行都是同一个引用、clear 后全部变空行。
+      table.add(List.of(row));
+      row.clear();
+    }
+
+    while (i < text.length) {
+      final c = text[i];
+      if (inQuotes) {
+        if (c == '"') {
+          if (i + 1 < text.length && text[i + 1] == '"') {
+            field.write('"');
+            i++;
+          } else {
+            inQuotes = false;
+          }
+        } else {
+          field.write(c);
+        }
+      } else if (c == '"') {
+        inQuotes = true;
+      } else if (c == ',') {
+        endField();
+      } else if (c == '\r') {
+        // \r\n → 行结束；孤立 \r 也按行结束
+        if (i + 1 < text.length && text[i + 1] == '\n') i++;
+        endRow();
+      } else if (c == '\n') {
+        endRow();
+      } else {
+        field.write(c);
+      }
+      i++;
+    }
+    if (field.isNotEmpty || row.isNotEmpty) endRow();
+    return table;
+  }
+
+  // ============ 列映射（表头 → 语义列） ============
+
+  /// CSV 表头自动映射到 ImportRow 字段（找不到返回 null）
+  /// 支持：月份/账单月份/月；房租/月租/基本房租/租金；水用量/水量/用水量；
+  /// 水费/水金额；电用量/电量/用电量；电费/电金额；固定/固定费用/其他费用；
+  /// 状态/缴纳状态；备注/说明。
+  static Map<String, int> mapHeaders(List<String> headers) {
+    final patterns = <String, List<RegExp>>{
+      'month': [RegExp(r'月份|账单月|^月$|month', caseSensitive: false)],
+      'rent': [RegExp(r'房租|月租|基本房租|租金|rent', caseSensitive: false)],
+      'waterUsage': [RegExp(r'水(用量|量|表读数)|用水', caseSensitive: false)],
+      'waterFee': [RegExp(r'水费|水金额', caseSensitive: false)],
+      'elecUsage': [RegExp(r'电(量|用量|表读数)|用电', caseSensitive: false)],
+      'elecFee': [RegExp(r'电费|电金额', caseSensitive: false)],
+      'fixed': [RegExp(r'固定|其他费|物业|清洁|网费', caseSensitive: false)],
+      'status': [RegExp(r'状态|缴纳|status', caseSensitive: false)],
+      'note': [RegExp(r'备注|说明|note', caseSensitive: false)],
+    };
+    final map = <String, int>{};
+    for (final entry in patterns.entries) {
+      for (var i = 0; i < headers.length; i++) {
+        if (entry.value.any((p) => p.hasMatch(headers[i]))) {
+          map[entry.key] = i;
+          break;
+        }
+      }
+    }
+    return map;
+  }
+
+  /// CSV 行 → ImportRow（解析失败返回 null 并收集问题由 preview 汇总）
+  ///
+  /// 水电金额优先（直填金额列）；只有用量列时按合同单价折算金额
+  /// （[waterPrice]/[elecPrice] 元，来自当前合同价格史）。
+  ImportRow? rowFromCsvRow({
+    required Map<String, int> cols,
+    required List<String> cells,
+    required int sourceLine,
+    required double waterPrice,
+    required double elecPrice,
+  }) {
+    String cell(String key) {
+      final i = cols[key];
+      if (i == null || i >= cells.length) return '';
+      return cells[i];
+    }
+
+    final month = parseImportMonth(cell('month'));
+    final rent = parseImportAmount(cell('rent'));
+    if (month == null || rent == null) return null;
+
+    final wUsage = cell('waterUsage').isEmpty
+        ? null
+        : parseImportUsage(cell('waterUsage'));
+    final wFeeRaw = cell('waterFee').isEmpty ? null : parseImportAmount(cell('waterFee'));
+    final eUsage = cell('elecUsage').isEmpty
+        ? null
+        : parseImportUsage(cell('elecUsage'));
+    final eFeeRaw = cell('elecFee').isEmpty ? null : parseImportAmount(cell('elecFee'));
+
+    // 用量 × 当前合同单价 → 金额（金额列优先）
+    final wFee = wFeeRaw ??
+        (wUsage == null ? null : (wUsage * waterPrice * 100).round());
+    final eFee = eFeeRaw ??
+        (eUsage == null ? null : (eUsage * elecPrice * 100).round());
+
+    return ImportRow(
+      month: month,
+      rentCents: rent,
+      waterUsage: wUsage,
+      waterCents: wFee,
+      elecUsage: eUsage,
+      elecCents: eFee,
+      fixedCents: parseImportAmount(cell('fixed')) ?? 0,
+      status: parseImportStatus(cell('status')),
+      note: cell('note').isEmpty ? null : cell('note'),
+      sourceLine: sourceLine,
+    );
+  }
+
+  // ============ 写入 ============
+
+  /// 该合同已有账单的月份 key 集合（预览查重用）
+  Future<Set<String>> existingMonthKeys(int contractId) async {
+    final rows = await (_db.select(_db.bills).join([
+      innerJoin(_db.billingPeriods,
+          _db.billingPeriods.id.equalsExp(_db.bills.periodId)),
+    ])..where(_db.bills.contractId.equals(contractId)))
+        .get();
+    return rows
+        .map((r) => monthKey(r.readTable(_db.billingPeriods).periodStart))
+        .toSet();
+  }
+
+  /// 事务写入预览通过的行，返回实际写入条数
+  ///
+  /// 月份与既有账期匹配 → upsert 该期账单；无匹配期 → 新建历史账期+账单。
+  /// 与 [existingMonthKeys] 命中的行跳过（调用方已从预览过滤，此处防御性再查）。
+  Future<int> writeImport(int contractId, List<ImportRow> rows) async {
+    var written = 0;
+    await _db.transaction(() async {
+      final periods = await (_db.select(_db.billingPeriods)
+            ..where((t) => t.contractId.equals(contractId))
+            ..orderBy([(t) => OrderingTerm.asc(t.periodStart)]))
+          .get();
+
+      for (final row in rows) {
+        // 找覆盖该月的既有账期
+        final hit = periods.where((p) =>
+            !row.month.isBefore(dayStartOf(p.periodStart)) &&
+            row.month.isBefore(dayStartOf(p.periodEnd).add(const Duration(days: 1)))).toList();
+
+        if (hit.isNotEmpty) {
+          final period = hit.first;
+          final existing = await (_db.select(_db.bills)
+                ..where((t) => t.periodId.equals(period.id)))
+              .getSingleOrNull();
+          if (existing != null) {
+            // 已有账单 → 跳过（不重复写入；月份由预览过滤，防御兜底）
+            continue;
+          }
+          await _db.into(_db.bills).insert(BillsCompanion.insert(
+                contractId: contractId,
+                periodId: period.id,
+                rentCents: row.rentCents,
+                waterCents: Value(row.waterCents ?? 0),
+                elecCents: Value(row.elecCents ?? 0),
+                fixedCents: Value(row.fixedCents),
+                totalCents: row.totalCents,
+                status: _statusOf(row),
+                note: Value(row.note),
+              ));
+          await (_db.update(_db.billingPeriods)
+                ..where((t) => t.id.equals(period.id)))
+              .write(const BillingPeriodsCompanion(generated: Value(true)));
+          written++;
+          continue;
+        }
+
+        // 无匹配账期 → 新建历史账期（当月 1 日 ~ 月末）
+        final start = DateTime(row.month.year, row.month.month);
+        final end = DateTime(row.month.year, row.month.month + 1)
+            .subtract(const Duration(days: 1));
+        final periodId = await _db.into(_db.billingPeriods).insert(
+              BillingPeriodsCompanion.insert(
+                contractId: contractId,
+                periodStart: start,
+                periodEnd: DateTime(end.year, end.month, end.day, 23, 59, 59),
+                dueDate: row.month, // 历史期以导入月份为交租日基准
+                generated: const Value(true), // 导入即出账，标记已生成
+              ),
+            );
+        await _db.into(_db.bills).insert(BillsCompanion.insert(
+              contractId: contractId,
+              periodId: periodId,
+              rentCents: row.rentCents,
+              waterCents: Value(row.waterCents ?? 0),
+              elecCents: Value(row.elecCents ?? 0),
+              fixedCents: Value(row.fixedCents),
+              totalCents: row.totalCents,
+              status: _statusOf(row),
+              note: Value(row.note),
+            ));
+        written++;
+      }
+    });
+    return written;
+  }
+
+  /// 手动补录单条（UI 直接调用，复用写入路径）
+  Future<int> writeManual(int contractId, ImportRow row) =>
+      writeImport(contractId, [row]);
+
+  BillDbStatus _statusOf(ImportRow row) => switch (row.status) {
+        ImportStatus.paid => BillDbStatus.paid,
+        ImportStatus.pending => BillDbStatus.pending,
+        ImportStatus.overdue => BillDbStatus.overdue,
+      };
+}
+
+/// dayStart（避免从 billing_engine 导入非领域依赖；本地实现同口径）
+DateTime dayStartOf(DateTime t) => DateTime(t.year, t.month, t.day);

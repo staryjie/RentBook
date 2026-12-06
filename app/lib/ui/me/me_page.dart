@@ -6,6 +6,7 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/notification_service.dart';
@@ -255,7 +256,12 @@ class _MePageState extends ConsumerState<MePage> {
                   ),
                 ]),
                 _Group(title: '数据', tiles: [
-                  const _Tile(icon: '📥', label: '导入历史账单', note: 'CSV 映射导入 / 手动补录（规划中）'),
+                  _Tile(
+                    icon: '📥',
+                    label: '导入历史账单',
+                    note: 'CSV 映射导入 / 手动补录（M7 已上线）',
+                    onTap: () => context.push('/import'),
+                  ),
                   _Tile(
                     icon: '☁️',
                     label: '导出与备份',

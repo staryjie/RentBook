@@ -9,6 +9,7 @@ import '../data/app_database.dart';
 import '../data/billing_repository.dart';
 import '../data/contract_repository.dart';
 import '../data/export_service.dart';
+import '../data/import_service.dart';
 import '../domain/contract.dart';
 
 /// 全局数据库单例；测试里可用 ProviderScope(overrides: [appDatabaseProvider.overrideWithValue(...)])
@@ -35,6 +36,12 @@ final Provider<ContractRepository> contractRepositoryProvider =
 final Provider<ExportService> exportServiceProvider =
     Provider<ExportService>((ref) {
   return ExportService(ref.watch(appDatabaseProvider));
+});
+
+/// 历史账单导入服务（CSV 解析映射 / 手动补录写入，M7）
+final Provider<ImportService> importServiceProvider =
+    Provider<ImportService>((ref) {
+  return ImportService(ref.watch(appDatabaseProvider));
 });
 
 /// 合同列表流（进行中在前，创建时间倒序）
