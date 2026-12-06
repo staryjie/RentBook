@@ -252,14 +252,23 @@ class ImportService {
             // 已有账单 → 跳过（不重复写入；月份由预览过滤，防御兜底）
             continue;
           }
+          // 读数列回填（M8）：有基线月份按用量×单价折算；CSV 已带金额列则以
+          // CSV 为准（row.waterCents 优先），仅金额缺省时用读数推算值
+          final meterFees = await _writeMeterEvents(contractId, row);
+          final wFill = row.waterCents ?? meterFees.$1;
+          final eFill = row.elecCents ?? meterFees.$2;
+          // 回填差额计入总额（row.totalCents 只含 CSV 金额列，读数推算部分需补上）
+          final totalFill = row.totalCents +
+              (wFill - (row.waterCents ?? 0)) +
+              (eFill - (row.elecCents ?? 0));
           await _db.into(_db.bills).insert(BillsCompanion.insert(
                 contractId: contractId,
                 periodId: period.id,
                 rentCents: row.rentCents,
-                waterCents: Value(row.waterCents ?? 0),
-                elecCents: Value(row.elecCents ?? 0),
+                waterCents: Value(wFill),
+                elecCents: Value(eFill),
                 fixedCents: Value(row.fixedCents),
-                totalCents: row.totalCents,
+                totalCents: totalFill,
                 status: _statusOf(row),
                 note: Value(row.note),
               ));
@@ -284,33 +293,61 @@ class ImportService {
                 generated: const Value(true), // 导入即出账，标记已生成
               ),
             );
+        final meterFees = await _writeMeterEvents(contractId, row);
+        final wFill = row.waterCents ?? meterFees.$1;
+        final eFill = row.elecCents ?? meterFees.$2;
+        final totalFill = row.totalCents +
+            (wFill - (row.waterCents ?? 0)) +
+            (eFill - (row.elecCents ?? 0));
         await _db.into(_db.bills).insert(BillsCompanion.insert(
               contractId: contractId,
               periodId: periodId,
               rentCents: row.rentCents,
-              waterCents: Value(row.waterCents ?? 0),
-              elecCents: Value(row.elecCents ?? 0),
+              waterCents: Value(wFill),
+              elecCents: Value(eFill),
               fixedCents: Value(row.fixedCents),
-              totalCents: row.totalCents,
+              totalCents: totalFill,
               status: _statusOf(row),
               note: Value(row.note),
             ));
-        await _writeMeterEvents(contractId, row);
         written++;
       }
     });
     return written;
   }
 
-  /// 写入一行导入数据附带的抄表事件（M8）
+  /// 写入一行导入数据附带的抄表事件（M8），返回该行「有基线的用量金额」（分）
   ///
   /// * 读数链推导：取该合同该表型「readingDate 早于导入月 1 日」的最近一条
   ///   meter_event，其 reading 作为 previousReading；无历史则 0（同首装录表口径）。
   /// * 抄表日 = 导入月月末（历史期末读数）；本行未填读数则不写。
-  Future<void> _writeMeterEvents(int contractId, ImportRow row) async {
+  /// * 返回值：waterCents/elecCents —— previousReading > 0（有基线）时按
+  ///   (reading − prev) × 当期单价折算；首期无基线（prev=0）返回 0 不回填
+  ///   （用量 = 全读数会虚增，见真机回归 M8）。调用方把返回值回填 bills 水电
+  ///   金额（CSV 未带金额列时），柱状图（bills 口径）与折线（meter 口径）一致。
+  Future<(int waterCents, int elecCents)> _writeMeterEvents(
+      int contractId, ImportRow row) async {
     final monthStart = DateTime(row.month.year, row.month.month);
     final monthEnd = DateTime(row.month.year, row.month.month + 1)
         .subtract(const Duration(days: 1));
+
+    // 当期单价：价格史「effectiveFrom <= 月末」最近一条，无则最早一条（同统计口径）
+    final prices = await (_db.select(_db.priceHistory)
+          ..where((t) => t.contractId.equals(contractId)))
+        .get();
+    prices.sort((a, b) => a.effectiveFrom.compareTo(b.effectiveFrom));
+
+    double unitPriceOf(MeterKind kind) {
+      if (prices.isEmpty) return 0;
+      final effective = prices
+          .where((p) => !p.effectiveFrom.isAfter(monthEnd))
+          .toList();
+      final picked = effective.isNotEmpty ? effective.last : prices.first;
+      return kind == MeterKind.water ? picked.waterUnitPrice : picked.elecUnitPrice;
+    }
+
+    var waterCents = 0;
+    var elecCents = 0;
 
     Future<void> one(MeterKind kind, double? reading) async {
       if (reading == null) return;
@@ -322,18 +359,29 @@ class ImportService {
             ..orderBy([(t) => OrderingTerm.desc(t.readingDate)])
             ..limit(1))
           .getSingleOrNull();
+      final prevReading = prev?.reading ?? 0;
       await _db.into(_db.meterEvents).insert(MeterEventsCompanion.insert(
             contractId: contractId,
             kind: kind,
             reading: reading,
-            previousReading: prev?.reading ?? 0,
+            previousReading: prevReading,
             readingDate: monthEnd,
             note: const Value('历史导入'),
           ));
+      // 有基线才折算回填金额；首期无基线（prev=0）不回填（真机回归 M8）
+      if (prevReading > 0) {
+        final cents = ((reading - prevReading) * unitPriceOf(kind) * 100).round();
+        if (kind == MeterKind.water) {
+          waterCents = cents;
+        } else {
+          elecCents = cents;
+        }
+      }
     }
 
     await one(MeterKind.water, row.waterMeterReading);
     await one(MeterKind.electricity, row.elecMeterReading);
+    return (waterCents, elecCents);
   }
 
   /// 手动补录单条（UI 直接调用，复用写入路径）

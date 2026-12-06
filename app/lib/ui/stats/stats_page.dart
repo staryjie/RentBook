@@ -312,6 +312,12 @@ class _TrendCardState extends State<_TrendCard> {
       if (w != null) spotsW.add(FlSpot(i.toDouble(), w));
       if (e != null) spotsE.add(FlSpot(i.toDouble(), e));
     }
+    // 全部点位为空（如首月导入全无基线）时仍给一个 0 点：保证 minX/maxX
+    // 覆盖整个窗口，X 轴标签（07 等）不因无 spot 而消失（真机回归 M8）
+    if (spotsW.isEmpty && spotsE.isEmpty) {
+      spotsW.add(const FlSpot(0, 0));
+      if (points.length > 1) spotsW.add(FlSpot((points.length - 1).toDouble(), 0));
+    }
     final all = [...spotsW.map((s) => s.y), ...spotsE.map((s) => s.y)];
     final maxV = all.isEmpty
         ? 100.0
