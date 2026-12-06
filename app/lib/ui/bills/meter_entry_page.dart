@@ -326,6 +326,8 @@ class _MeterInputCard extends StatelessWidget {
             controller: controller,
             keyboardType:
                 const TextInputType.numberWithOptions(decimal: true),
+            textInputAction: TextInputAction.done,
+            onSubmitted: (_) => FocusScope.of(context).unfocus(),
             inputFormatters: [
               FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d{0,2}')),
             ],
@@ -348,8 +350,9 @@ class _MeterInputCard extends StatelessWidget {
     );
   }
 
+  /// 读数展示：整数不带小数，小数保留 1 位（避免浮点尾巴）
   String _fmt(double v) =>
-      v == v.roundToDouble() ? v.round().toString() : v.toString();
+      v == v.roundToDouble() ? v.round().toString() : v.toStringAsFixed(1);
 }
 
 /// 照片条：拍照/相册/水印缩略图（原型 photo-box 还原）
@@ -519,8 +522,9 @@ class _PreviewCard extends StatelessWidget {
     );
   }
 
+  /// 用量展示：整数不带小数，小数保留 1 位（避免浮点尾巴）
   String _fmt(double v) =>
-      v == v.roundToDouble() ? v.round().toString() : v.toString();
+      v == v.roundToDouble() ? v.round().toString() : v.toStringAsFixed(1);
 
   Widget _row(String label, String reading, String? usage) => Padding(
         padding: const EdgeInsets.symmetric(vertical: 3),

@@ -37,6 +37,8 @@ dependencies:
   cupertino_icons: ^1.0.8
   drift: ^2.23.1
   drift_dev: ^2.23.1
+  # Android/iOS 真机打包 SQLite 原生库（缺它真机 dlopen libsqlite3.so 失败）
+  sqlite3_flutter_libs: ^0.5.24
   build_runner: ^2.4.13
   riverpod: ^2.6.1
   flutter_riverpod: ^2.6.1

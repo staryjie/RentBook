@@ -47,6 +47,13 @@ class _ContractDetailPageState extends ConsumerState<ContractDetailPage> {
             children: [
               _OverviewCard(c: c),
               const SizedBox(height: 12),
+              // 主操作：录读数计费（M6 冒烟补——此前详情页无入口直达 /bills/meter/:id）
+              FilledButton.icon(
+                onPressed: () => context.go('/bills/meter/${c.id}'),
+                icon: const Icon(Icons.speed, size: 20),
+                label: const Text('录读数 · 生成本期账单'),
+              ),
+              const SizedBox(height: 12),
               _DepositCard(c: c, onManage: () => _showDepositSheet(c)),
               const SizedBox(height: 12),
               _FeesCard(contractId: widget.id),

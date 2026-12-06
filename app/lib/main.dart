@@ -12,25 +12,29 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'core/notification_service.dart';
 import 'core/router.dart';
 import 'core/theme.dart';
-import 'data/app_database.dart';
 import 'data/billing_repository.dart';
 import 'data/reminder_repository.dart';
+import 'providers/providers.dart';
 
 void main() {
-  runApp(const ProviderScope(child: RentBookApp()));
+  final container = ProviderContainer();
+  runApp(UncontrolledProviderScope(container: container, child: const RentBookApp()));
   // 首帧后初始化通知（需要 Binding，放 runApp 之后异步执行）
   WidgetsBinding.instance.addPostFrameCallback((_) {
-    _bootstrapReminders();
+    _bootstrapReminders(container);
   });
 }
 
 /// M4 提醒引导流程：初始化服务 → 重排提醒（幂等）。
+///
+/// 关键：复用 [appDatabaseProvider] 的单例，避免再 new 一个 AppDatabase
+/// 造成同文件双连接（drift 会警告 race condition，真机上曾引发首页暂态白屏）。
 /// 权限被拒时静默失败（首页/我的页有权限引导入口）。
-Future<void> _bootstrapReminders() async {
+Future<void> _bootstrapReminders(ProviderContainer container) async {
   try {
     final granted = await NotificationService.instance.init();
     if (!granted) return;
-    final db = AppDatabase();
+    final db = container.read(appDatabaseProvider);
     final billing = BillingRepository(db);
     final reminder = ReminderRepository(db);
     // 确保未来账期已生成（预生成窗口 35 天），再按未支付账单重排通知
@@ -43,7 +47,6 @@ Future<void> _bootstrapReminders() async {
     final plan = await reminder.buildPlan();
     await NotificationService.instance.cancelAll();
     await NotificationService.instance.scheduleAll(plan);
-    await db.close();
   } catch (_) {
     // 通知失败不影响主流程（离线可用原则）
   }
