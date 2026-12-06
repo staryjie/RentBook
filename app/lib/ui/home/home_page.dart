@@ -10,6 +10,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/money.dart';
 import '../../core/theme.dart';
+import '../../core/palette.dart';
 import '../../data/billing_repository.dart';
 import '../../domain/billing_engine.dart';
 import '../../domain/contract.dart';
@@ -292,7 +293,7 @@ class _UtilityOverviewCard extends ConsumerWidget {
                     billed ? '已计费' : '读数未录 · 均值预估',
                     style: TextStyle(
                       fontSize: 11,
-                      color: billed ? RentBookColors.green : const Color(0xFF8E8E93),
+                      color: billed ? RentBookColors.green : appPalette(context, PaletteSlot.textSecondary),
                     ),
                   ),
                 ],

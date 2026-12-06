@@ -206,3 +206,4 @@ app_settings KV 设置（通知开关/时间/提前天数组合等）
   | surface | `#F2F6FF` | 蓝调浅背景（预览条/浅色卡片备选） |
   | 语义色沿用 iOS 默认：water `#00C7BE` · elec/orange `#FF9500` · fixed/purple `#AF52DE` · green `#34C759` · red `#FF3B30`
 - **Flutter 落地**：`ColorScheme.fromSeed(seedColor: Color(0xFF2F6FE8))` + 深色模式同 seed；图标在 M1 工程骨架时按 apple_icons 生成全套尺寸（20/29/…/1024，含暗黑模式与 tint 变体可后补）。
+- **深色模式实现（M10，2026-12-06 真机验证通过）**：`lib/core/palette.dart` 定义 14 个语义色槽位（PaletteSlot：scaffold/card/subgroup/textPrimary/textSecondary/textTertiary/border/chipBg/chipText/inputTint/badgeGreenBg/badgeOrangeBg/badgeRedBg/badgeGreyBg），`appPalette(context, slot)` 按当前 Brightness 取浅/暗双套值；暗色=纯黑底 + `#1C1C1E` 卡 + `#2C2C2E` chip + 深底徽章。`themeModeProvider`（SP key `theme_mode`）持久化 系统/浅色/深色 三选，我的页外观分组 SegmentedButton 切换。页面代码禁止硬编码浅色系（批量替换 7 文件完成；hero 渐变上的白字、修正黄条/错误条等深色专项单独调色）。

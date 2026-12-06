@@ -2,6 +2,7 @@ import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:rentbook/core/money.dart';
+import 'package:rentbook/core/palette.dart';
 import 'package:rentbook/core/theme.dart';
 import 'package:rentbook/data/stats_repository.dart';
 import 'package:rentbook/domain/stats_engine.dart';
@@ -92,7 +93,7 @@ class _SummaryCards extends StatelessWidget {
                   style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: color),
                   overflow: TextOverflow.ellipsis),
               const SizedBox(height: 4),
-              Text(label, style: const TextStyle(fontSize: 11, color: Color(0xFF8E8E93))),
+              Text(label, style: TextStyle(fontSize: 11, color: appPalette(context, PaletteSlot.textSecondary))),
             ],
           ),
         ),
@@ -292,7 +293,7 @@ class _TrendCardState extends State<_TrendCard> {
             borderRadius: BorderRadius.circular(8),
           ),
           child: Text(label,
-              style: TextStyle(fontSize: 12, color: on ? Colors.white : const Color(0xFF666F7D))),
+              style: TextStyle(fontSize: 12, color: on ? Colors.white : appPalette(context, PaletteSlot.textTertiary))),
         ),
       );
 

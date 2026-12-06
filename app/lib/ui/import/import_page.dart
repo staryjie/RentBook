@@ -307,10 +307,10 @@ class _CsvImportPageState extends ConsumerState<CsvImportPage> {
             padding: const EdgeInsets.all(12),
             margin: const EdgeInsets.only(bottom: 12),
             decoration: BoxDecoration(
-              color: const Color(0xFFFFEBEB),
+              color: const Color(0xFF3A1717),
               borderRadius: BorderRadius.circular(10),
             ),
-            child: Text(_error!, style: const TextStyle(color: Color(0xFFC62A2A), fontSize: 13)),
+            child: Text(_error!, style: const TextStyle(color: Color(0xFFFF6961), fontSize: 13)),
           ),
         const Text('列映射确认', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
         const SizedBox(height: 8),
@@ -351,10 +351,10 @@ class _CsvImportPageState extends ConsumerState<CsvImportPage> {
             padding: const EdgeInsets.all(12),
             margin: const EdgeInsets.only(bottom: 12),
             decoration: BoxDecoration(
-              color: const Color(0xFFFFEBEB),
+              color: const Color(0xFF3A1717),
               borderRadius: BorderRadius.circular(10),
             ),
-            child: Text(_error!, style: const TextStyle(color: Color(0xFFC62A2A), fontSize: 13)),
+            child: Text(_error!, style: const TextStyle(color: Color(0xFFFF6961), fontSize: 13)),
           ),
         Row(
           children: [
@@ -669,13 +669,13 @@ class _ManualEntryPageState extends ConsumerState<ManualEntryPage> {
             const SizedBox(height: 16),
             if (_contractId == null)
               Text('未找到进行中合同——补录会按默认单价折算（水 $_waterPrice / 电 $_elecPrice）',
-                  style: const TextStyle(fontSize: 12, color: Color(0xFFC62A2A)))
+                  style: const TextStyle(fontSize: 12, color: Color(0xFFFF6961)))
             else
               Text('按合同当前单价折算：水 $_waterPrice 元/m³ · 电 $_elecPrice 元/kWh',
                   style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
             if (_error != null) ...[
               const SizedBox(height: 8),
-              Text(_error!, style: const TextStyle(color: Color(0xFFC62A2A), fontSize: 13)),
+              Text(_error!, style: const TextStyle(color: Color(0xFFFF6961), fontSize: 13)),
             ],
           ],
         ),

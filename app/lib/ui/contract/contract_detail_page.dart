@@ -11,6 +11,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/money.dart';
 import '../../core/theme.dart';
+import '../../core/palette.dart';
 import '../../data/app_database.dart';
 import '../../domain/contract.dart';
 import '../../providers/providers.dart';
@@ -226,7 +227,7 @@ class _DepositCard extends StatelessWidget {
             Text(formatCents(c.depositCents),
                 style: const TextStyle(
                     fontSize: 22, fontWeight: FontWeight.w800)),
-            _depositBadge(c.depositStatus),
+            _depositBadge(context, c.depositStatus),
           ],
         ),
         if (c.depositCents > 0) ...[
@@ -236,7 +237,7 @@ class _DepositCard extends StatelessWidget {
             child: LinearProgressIndicator(
               value: progress,
               minHeight: 6,
-              backgroundColor: const Color(0xFFE5E5EA),
+              backgroundColor: appPalette(context, PaletteSlot.border),
               valueColor: AlwaysStoppedAnimation(
                 c.depositStatus == DepositStatus.disputed
                     ? const Color(0xFFFF3B30)
@@ -265,9 +266,9 @@ class _DepositCard extends StatelessWidget {
     );
   }
 
-  Widget _depositBadge(DepositStatus s) {
+  Widget _depositBadge(BuildContext context, DepositStatus s) {
     final (Color bg, Color fg) = switch (s) {
-      DepositStatus.none => (const Color(0xFFF2F2F7), const Color(0xFF8E8E93)),
+      DepositStatus.none => (appPalette(context, PaletteSlot.chipBg), appPalette(context, PaletteSlot.textSecondary)),
       DepositStatus.held => (const Color(0x1A34C759), const Color(0xFF34C759)),
       DepositStatus.partial => (const Color(0x1AFF9500), const Color(0xFFFF9500)),
       DepositStatus.returned => (const Color(0x1A34C759), const Color(0xFF34C759)),
@@ -596,9 +597,9 @@ class _SectionCard extends StatelessWidget {
   Widget build(BuildContext context) => Container(
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
-          color: Colors.white,
+          color: appPalette(context, PaletteSlot.card),
           borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: const Color(0xFFE5E5EA)),
+          border: Border.all(color: appPalette(context, PaletteSlot.border)),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -627,7 +628,7 @@ class _EndedBanner extends StatelessWidget {
   Widget build(BuildContext context) => Container(
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
-          color: const Color(0xFFF2F2F7),
+          color: appPalette(context, PaletteSlot.chipBg),
           borderRadius: BorderRadius.circular(12),
         ),
         child: const Text(

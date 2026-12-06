@@ -3,7 +3,9 @@
 /// 数据库整表流由 watchContracts / watchBills 直接给出；后续统计提供者按同模式扩展。
 library;
 
+import 'package:flutter/material.dart' show ThemeMode;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/app_database.dart';
 import '../data/billing_repository.dart';
@@ -57,3 +59,52 @@ final StreamProviderFamily<List<BillView>, List<BillDbStatus>?>
       .watch(billingRepositoryProvider)
       .watchBills(statuses: statuses),
 );
+
+// ============ M10 外观主题 ============
+
+/// 主题模式持久化 key（SharedPreferences）
+const String kThemeModeKey = 'theme_mode';
+
+/// 当前主题模式（system/light/dark）；启动时异步从 SP 恢复
+final NotifierProvider<ThemeModeNotifier, ThemeMode> themeModeProvider =
+    NotifierProvider<ThemeModeNotifier, ThemeMode>(ThemeModeNotifier.new);
+
+/// 主题模式状态：读写 SharedPreferences，变更即时生效
+class ThemeModeNotifier extends Notifier<ThemeMode> {
+  @override
+  ThemeMode build() {
+    // 异步恢复持久化值（首帧先跟随系统，恢复后无缝切换）
+    Future(() async {
+      final sp = SharedPreferencesAsync();
+      final raw = await sp.getString(kThemeModeKey);
+      if (raw != null && state.modeName != raw) {
+        state = ThemeModeNotifier.fromName(raw);
+      }
+    });
+    return ThemeMode.system;
+  }
+
+  /// 切换主题并持久化
+  Future<void> set(ThemeMode mode) async {
+    state = mode;
+    final sp = SharedPreferencesAsync();
+    await sp.setString(kThemeModeKey, mode.modeName);
+  }
+
+  /// 'system' | 'light' | 'dark' → ThemeMode（容错回退 system）
+  static ThemeMode fromName(String? raw) => switch (raw) {
+        'light' => ThemeMode.light,
+        'dark' => ThemeMode.dark,
+        _ => ThemeMode.system,
+      };
+}
+
+/// ThemeMode 的序列化名
+extension ThemeModeName on ThemeMode {
+  /// 'system' | 'light' | 'dark'
+  String get modeName => switch (this) {
+        ThemeMode.light => 'light',
+        ThemeMode.dark => 'dark',
+        ThemeMode.system => 'system',
+      };
+}
