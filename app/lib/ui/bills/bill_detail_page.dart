@@ -458,8 +458,10 @@ class _SplitCard extends ConsumerWidget {
                   ),
                   const SizedBox(height: 4),
                   GestureDetector(
+                    // 室友管理在合同详情页的「👥 室友」卡内（＋添加弹窗）；
+                    // 此前跳 /contracts/:id/roommates 未有路由，真机点开报 Page Not Found。
                     onTap: () =>
-                        context.push('/contracts/${view.bill.contractId}/roommates'),
+                        context.push('/contracts/${view.bill.contractId}'),
                     child: const Text(
                       '去添加室友 ›',
                       style: TextStyle(

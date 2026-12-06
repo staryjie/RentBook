@@ -214,3 +214,16 @@ app_settings KV 设置（通知开关/时间/提前天数组合等）
 - 新增路由 `/contracts/:id/edit` → `ContractEditPage(contractId:)`（置于 `/contracts/new` 与 `/contracts/:id` 之间），编辑模式从 DB 回填合同字段与 `repo.currentUnitPrice`；保存走 `db.updateContract` + `changePrice(effectiveFrom: nextPeriodStart(id))`，历史账单不回溯。
 - `BillingRepository` 补充 3 个查询方法：`meterBefore(contractId, kind, beforeId)`（首页异常检测）、`updateProofPath(billId, path)`（支付凭证图）、`billSplitLines(billId)`（分摊明细 join 室友名，`SplitLineView`）。
 - 验证：`flutter analyze` No issues；`flutter test` 132 项全通过；`flutter build apk --release` 成功（28.5MB）；真机 `com.staryjie.rentbook`（1200×2670）逐页截图比对通过，截图存 `prototype/device-*.png`（6 张）。
+
+## 10. 弹窗与次级页真机验证（2026-12-06）
+
+逐页点开验证 11 弹窗 + 7 次级页（截图 `prototype/v-*.png`）：
+
+- **验证通过**：拍照选图（自动叠「已加时间水印」缩略图）、筛选（状态 chips 选中即关）、标记已交（5 支付方式 + 未选禁用确认）、手动调整（减免/补收 + 金额 + 备注）、调价（自动算下期生效日 2027-02-06 + 当前值预填）、添加室友（姓名+备注）、结束合同（押金结算 4 状态 + 不可撤销警告）、从备份恢复（覆盖警告 + 红色恢复按钮）、CSV 导出（直出系统分享面板，文件名 rentbook_bills_YYYY-MM-DD_HH-mm-ss.csv）；测试通知（toast + 通知栏）、导入历史账单（CSV/手动两入口）、合同详情/编辑、账单详情（已交/待交态按钮组、分摊空态）。
+- **发现并修复的 bug**：账单详情分摊空态「去添加室友 ›」原跳 `/contracts/:id/roommates`（无此路由，真机报 Page Not Found）；改为跳 `/contracts/:id`（合同详情页的「👥 室友」卡内添加），已加注释。
+- **已知差异/未完成**（非 bug，原型有而 Flutter 取舍或未落地）：
+  1. 拍照水印说明弹窗（原型 sh-photo）未实现——点拍照直接调起系统相机；水印功能本身正常。
+  2. 生成账单确认弹窗（原型 sh-gen）未实现——点「生成账单」直接保存，无二次确认。
+  3. 换表登记页（原型 s-replace）未实现——录读数页底部仅有「合同 → 换表登记」引导文案，但合同详情无该入口（数据层 `meter_events.newMeterBase` 已支持换表语义，UI 未接）。
+  4. 筛选弹窗为简化版：只有状态 chips，无原型中的年份/合同维度。
+  5. CSV 导出无确认弹窗（原型 sh-export），点击直接生成并调系统分享。
