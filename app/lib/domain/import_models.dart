@@ -25,6 +25,8 @@ class ImportRow {
     this.waterCents,
     this.elecUsage,
     this.elecCents,
+    this.waterMeterReading,
+    this.elecMeterReading,
     this.fixedCents = 0,
     this.status = ImportStatus.paid,
     this.note,
@@ -48,6 +50,13 @@ class ImportRow {
 
   /// 电费（分，可空）
   final int? elecCents;
+
+  /// 抄表读数（M8 可选）：期末水表读数（可空；填了则随账单写入 meter_events，
+  /// previousReading 由写入服务按读数链推导——上一条历史读数或 0）
+  final double? waterMeterReading;
+
+  /// 期末电表读数（可空，口径同水表）
+  final double? elecMeterReading;
 
   /// 固定费用合计（分，可空默认 0）
   final int fixedCents;
@@ -247,6 +256,22 @@ ImportPreview previewImport({
       issues.add(ImportIssue(
         severity: ImportSeverity.error,
         message: '电用量必须大于 0（或填电费金额）',
+        sourceLine: row.sourceLine,
+      ));
+    }
+
+    // 抄表读数（M8 可选）：负数拒绝（读数本身允许 0=新表）
+    if (row.waterMeterReading != null && row.waterMeterReading! < 0) {
+      issues.add(ImportIssue(
+        severity: ImportSeverity.error,
+        message: '水表读数不能为负',
+        sourceLine: row.sourceLine,
+      ));
+    }
+    if (row.elecMeterReading != null && row.elecMeterReading! < 0) {
+      issues.add(ImportIssue(
+        severity: ImportSeverity.error,
+        message: '电表读数不能为负',
         sourceLine: row.sourceLine,
       ));
     }

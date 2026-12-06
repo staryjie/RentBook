@@ -126,10 +126,12 @@ class ImportService {
     final patterns = <String, List<RegExp>>{
       'month': [RegExp(r'月份|账单月|^月$|month', caseSensitive: false)],
       'rent': [RegExp(r'房租|月租|基本房租|租金|rent', caseSensitive: false)],
-      'waterUsage': [RegExp(r'水(用量|量|表读数)|用水', caseSensitive: false)],
+      'waterUsage': [RegExp(r'水(用量|量)|用水', caseSensitive: false)],
       'waterFee': [RegExp(r'水费|水金额', caseSensitive: false)],
-      'elecUsage': [RegExp(r'电(量|用量|表读数)|用电', caseSensitive: false)],
+      'waterMeterReading': [RegExp(r'水表(读数|止数|数)|水读数', caseSensitive: false)],
+      'elecUsage': [RegExp(r'电(量|用量)|用电', caseSensitive: false)],
       'elecFee': [RegExp(r'电费|电金额', caseSensitive: false)],
+      'elecMeterReading': [RegExp(r'电表(读数|止数|数)|电读数', caseSensitive: false)],
       'fixed': [RegExp(r'固定|其他费|物业|清洁|网费', caseSensitive: false)],
       'status': [RegExp(r'状态|缴纳|status', caseSensitive: false)],
       'note': [RegExp(r'备注|说明|note', caseSensitive: false)],
@@ -150,6 +152,7 @@ class ImportService {
   ///
   /// 水电金额优先（直填金额列）；只有用量列时按合同单价折算金额
   /// （[waterPrice]/[elecPrice] 元，来自当前合同价格史）。
+  /// M8：水表读数/电表读数列可选，填了则随写入生成 meter_events。
   ImportRow? rowFromCsvRow({
     required Map<String, int> cols,
     required List<String> cells,
@@ -175,6 +178,12 @@ class ImportService {
         ? null
         : parseImportUsage(cell('elecUsage'));
     final eFeeRaw = cell('elecFee').isEmpty ? null : parseImportAmount(cell('elecFee'));
+    final wReading = cell('waterMeterReading').isEmpty
+        ? null
+        : parseImportUsage(cell('waterMeterReading'));
+    final eReading = cell('elecMeterReading').isEmpty
+        ? null
+        : parseImportUsage(cell('elecMeterReading'));
 
     // 用量 × 当前合同单价 → 金额（金额列优先）
     final wFee = wFeeRaw ??
@@ -189,6 +198,8 @@ class ImportService {
       waterCents: wFee,
       elecUsage: eUsage,
       elecCents: eFee,
+      waterMeterReading: wReading,
+      elecMeterReading: eReading,
       fixedCents: parseImportAmount(cell('fixed')) ?? 0,
       status: parseImportStatus(cell('status')),
       note: cell('note').isEmpty ? null : cell('note'),
@@ -214,6 +225,10 @@ class ImportService {
   ///
   /// 月份与既有账期匹配 → upsert 该期账单；无匹配期 → 新建历史账期+账单。
   /// 与 [existingMonthKeys] 命中的行跳过（调用方已从预览过滤，此处防御性再查）。
+  ///
+  /// M8：行带抄表读数（waterMeterReading/elecMeterReading）时，同事务写入
+  /// meter_events——previousReading 按读数链推导（该合同该表型 readingDate
+  /// 早于本月的最近一条读数；无则 0），抄表日取当月月末（期末读数口径）。
   Future<int> writeImport(int contractId, List<ImportRow> rows) async {
     var written = 0;
     await _db.transaction(() async {
@@ -251,6 +266,7 @@ class ImportService {
           await (_db.update(_db.billingPeriods)
                 ..where((t) => t.id.equals(period.id)))
               .write(const BillingPeriodsCompanion(generated: Value(true)));
+          await _writeMeterEvents(contractId, row);
           written++;
           continue;
         }
@@ -279,10 +295,45 @@ class ImportService {
               status: _statusOf(row),
               note: Value(row.note),
             ));
+        await _writeMeterEvents(contractId, row);
         written++;
       }
     });
     return written;
+  }
+
+  /// 写入一行导入数据附带的抄表事件（M8）
+  ///
+  /// * 读数链推导：取该合同该表型「readingDate 早于导入月 1 日」的最近一条
+  ///   meter_event，其 reading 作为 previousReading；无历史则 0（同首装录表口径）。
+  /// * 抄表日 = 导入月月末（历史期末读数）；本行未填读数则不写。
+  Future<void> _writeMeterEvents(int contractId, ImportRow row) async {
+    final monthStart = DateTime(row.month.year, row.month.month);
+    final monthEnd = DateTime(row.month.year, row.month.month + 1)
+        .subtract(const Duration(days: 1));
+
+    Future<void> one(MeterKind kind, double? reading) async {
+      if (reading == null) return;
+      final prev = await (_db.select(_db.meterEvents)
+            ..where((t) =>
+                t.contractId.equals(contractId) &
+                t.kind.equalsValue(kind) &
+                t.readingDate.isSmallerThanValue(monthStart))
+            ..orderBy([(t) => OrderingTerm.desc(t.readingDate)])
+            ..limit(1))
+          .getSingleOrNull();
+      await _db.into(_db.meterEvents).insert(MeterEventsCompanion.insert(
+            contractId: contractId,
+            kind: kind,
+            reading: reading,
+            previousReading: prev?.reading ?? 0,
+            readingDate: monthEnd,
+            note: const Value('历史导入'),
+          ));
+    }
+
+    await one(MeterKind.water, row.waterMeterReading);
+    await one(MeterKind.electricity, row.elecMeterReading);
   }
 
   /// 手动补录单条（UI 直接调用，复用写入路径）

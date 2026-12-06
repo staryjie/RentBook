@@ -35,7 +35,7 @@ class StatsMeter {
 
   final DateTime readingDate;
   final String kind; // water | electricity
-  final double usage;
+  final double? usage; // null = 无基线（首期/首装），不参与用量与金额
   final double unitPrice;
 }
 
@@ -146,19 +146,30 @@ StatsSummary statsSummary(List<StatsBill> bills) {
 
 /// 水电趋势：抄表事件按 readingDate 所在自然月聚合（金额 = 用量×单价×100 转分）
 /// 同月多条事件累加（防御性：正常每合同每月每表至多一条）。
+/// 无基线的首期（usage=null）不计用量与金额；若该月全部事件都无基线，
+/// 该月仍占位一个空点（label 存在、用量/金额为 null）——保持 X 轴连续，
+/// 真机回归 M8：07 月首期不虚增但也不能让 X 轴从 08 月才开始。
 List<UtilityPoint> utilityTrend(List<StatsMeter> events) {
-  final water = <int, double>{};
-  final elec = <int, double>{};
-  final waterCents = <int, double>{};
-  final elecCents = <int, double>{};
+  final water = <int, double?>{};
+  final elec = <int, double?>{};
+  final waterCents = <int, double?>{};
+  final elecCents = <int, double?>{};
   for (final e in events) {
     final key = e.readingDate.year * 12 + e.readingDate.month - 1; // 0-based 月 key
-    final cents = e.usage * e.unitPrice * 100;
+    if (e.usage == null) {
+      // 无基线首期：只占位，不计值
+      water.putIfAbsent(key, () => null);
+      elec.putIfAbsent(key, () => null);
+      waterCents.putIfAbsent(key, () => null);
+      elecCents.putIfAbsent(key, () => null);
+      continue;
+    }
+    final cents = e.usage! * e.unitPrice * 100;
     if (e.kind == 'water') {
-      water[key] = (water[key] ?? 0) + e.usage;
+      water[key] = (water[key] ?? 0) + e.usage!;
       waterCents[key] = (waterCents[key] ?? 0) + cents;
     } else {
-      elec[key] = (elec[key] ?? 0) + e.usage;
+      elec[key] = (elec[key] ?? 0) + e.usage!;
       elecCents[key] = (elecCents[key] ?? 0) + cents;
     }
   }

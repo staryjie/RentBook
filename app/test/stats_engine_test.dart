@@ -97,6 +97,26 @@ void main() {
     test('空事件列表返回空', () {
       expect(utilityTrend([]), isEmpty);
     });
+
+    test('导入场景：07/08/09 月抄表按自然月聚合，不重复月份键', () {
+      // 真机回归（M8）：X 轴出现重复月份标签——readingDate 用月末自然日，
+      // 聚合键必须是「自然月」而不是同一 key 出现两次（水/电同月事件合并）
+      final r = utilityTrend([
+        _meter(DateTime(2026, 7, 31), kind: 'water', prev: 0, cur: 1075.6, price: 5.5),
+        _meter(DateTime(2026, 7, 31), kind: 'electricity', prev: 0, cur: 4398.8, price: 1.2),
+        _meter(DateTime(2026, 8, 31), kind: 'water', prev: 1075.6, cur: 1086.4, price: 5.5),
+        _meter(DateTime(2026, 8, 31), kind: 'electricity', prev: 4398.8, cur: 4521.3, price: 1.2),
+        _meter(DateTime(2026, 9, 30), kind: 'water', prev: 1086.4, cur: 1097.2, price: 5.5),
+        _meter(DateTime(2026, 9, 30), kind: 'electricity', prev: 4521.3, cur: 4650.5, price: 1.2),
+      ]);
+      expect(r.map((p) => p.label).toList(), ['2026-07', '2026-08', '2026-09']);
+      // 首期无基线（prev=0）→ usage null，07 月不画点、不计金额（不虚增）
+      expect(r[0].waterUsage, isNull);
+      expect(r[0].waterCents, isNull);
+      expect(r[1].waterUsage, closeTo(10.8, 0.01));
+      expect(r[1].waterCents, closeTo(10.8 * 5.5 * 100, 1));
+      expect(r[2].elecUsage, closeTo(129.2, 0.01));
+    });
   });
 }
 
@@ -119,4 +139,10 @@ StatsBill _bill(int id, DateTime due,
 
 /// 构造测试用抄表事件
 StatsMeter _meter(DateTime date, {required String kind, required double prev, required double cur, required double price}) =>
-    StatsMeter(readingDate: date, kind: kind, usage: cur - prev, unitPrice: price);
+    StatsMeter(
+      readingDate: date,
+      kind: kind,
+      // prev=0 视作无基线（首期）：与 StatsRepository._usageOf 口径一致
+      usage: prev == 0 ? null : cur - prev,
+      unitPrice: price,
+    );

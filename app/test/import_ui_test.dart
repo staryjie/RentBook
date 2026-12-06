@@ -82,4 +82,13 @@ void main() {
     // 房租 2600 元 → ¥2,600.00
     expect(find.text('¥2,600.00'), findsOneWidget);
   });
+
+  testWidgets('ManualEntryPage 读数输入框渲染（M8 水电趋势补全）', (tester) async {
+    await tester.pumpWidget(host(const ManualEntryPage()));
+    await tester.pumpAndSettle();
+
+    expect(find.text('🛠 抄表读数（可选）'), findsOneWidget);
+    expect(find.text('水表读数'), findsOneWidget);
+    expect(find.text('电表读数'), findsOneWidget);
+  });
 }

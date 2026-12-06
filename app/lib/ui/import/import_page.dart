@@ -291,8 +291,10 @@ class _CsvImportPageState extends ConsumerState<CsvImportPage> {
       'rent': '房租（必填）',
       'waterUsage': '水用量',
       'waterFee': '水费',
+      'waterMeterReading': '水表读数（可选，生成水电趋势）',
       'elecUsage': '电用量',
       'elecFee': '电费',
+      'elecMeterReading': '电表读数（可选，生成水电趋势）',
       'fixed': '固定费用',
       'status': '状态',
       'note': '备注',
@@ -478,6 +480,8 @@ class _ManualEntryPageState extends ConsumerState<ManualEntryPage> {
   final _wFeeCtrl = TextEditingController();
   final _eUsageCtrl = TextEditingController();
   final _eFeeCtrl = TextEditingController();
+  final _wReadingCtrl = TextEditingController();
+  final _eReadingCtrl = TextEditingController();
   final _fixedCtrl = TextEditingController();
   final _noteCtrl = TextEditingController();
   ImportStatus _status = ImportStatus.paid;
@@ -569,6 +573,10 @@ class _ManualEntryPageState extends ConsumerState<ManualEntryPage> {
       waterCents: wFee,
       elecUsage: eUsage,
       elecCents: eFee,
+      waterMeterReading:
+          parseImportUsage(_wReadingCtrl.text) // 负数/非法返回 null → 留空
+          ,
+      elecMeterReading: parseImportUsage(_eReadingCtrl.text),
       fixedCents: parseImportAmount(_fixedCtrl.text) ?? 0,
       status: _status,
       note: _noteCtrl.text.trim().isEmpty ? null : _noteCtrl.text.trim(),
@@ -618,6 +626,18 @@ class _ManualEntryPageState extends ConsumerState<ManualEntryPage> {
               _eFeeCtrl,
               '金额 ¥',
             ),
+            const SizedBox(height: 12),
+            _pairRow(
+              '🛠 抄表读数（可选）',
+              _wReadingCtrl,
+              '水表读数',
+              _eReadingCtrl,
+              '电表读数',
+              orLabel: '',
+            ),
+            const SizedBox(height: 4),
+            Text('填读数可生成水电趋势折线图；留空则只记账单',
+                style: TextStyle(fontSize: 11, color: Colors.grey.shade500)),
             const SizedBox(height: 12),
             _field(_fixedCtrl, '固定费用（元，可空）', keyboardType: const TextInputType.numberWithOptions(decimal: true)),
             const SizedBox(height: 12),
@@ -704,8 +724,11 @@ class _ManualEntryPageState extends ConsumerState<ManualEntryPage> {
   }
 
   /// 「用量 或 金额」双列行（原型：水表卡 + 电表卡并列布局）
+  ///
+  /// [orLabel] 为空时不显示分隔词（读数行用：两框并列而非二选一）。
   Widget _pairRow(String title, TextEditingController usageCtrl,
-      String usageLabel, TextEditingController feeCtrl, String feeLabel) {
+      String usageLabel, TextEditingController feeCtrl, String feeLabel,
+      {String orLabel = '或'}) {
     return Card(
       margin: EdgeInsets.zero,
       child: Padding(
@@ -726,7 +749,7 @@ class _ManualEntryPageState extends ConsumerState<ManualEntryPage> {
                     onChanged: (_) => setState(() {}),
                   ),
                 ),
-                const Padding(
+                if (orLabel.isNotEmpty) const Padding(
                   padding: EdgeInsets.symmetric(horizontal: 8),
                   child: Text('或', style: TextStyle(fontSize: 12, color: Color(0xFF8E8E93))),
                 ),
