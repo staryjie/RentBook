@@ -51,6 +51,9 @@ class BillingRepository {
 
   final AppDatabase _db;
 
+  /// 底层数据库（UI 层偶需直接查询不在 repo API 内的表时使用）
+  AppDatabase get db => _db;
+
   /// 合同 → 价格历史快照（currentUnitPrice 的内存缓存，loadPrices 填充）
   final Map<int, List<PriceSnapshot>> _priceCache = {};
 
@@ -495,6 +498,23 @@ class BillingRepository {
         : matched.first.elecUnitPrice;
   }
 
+  /// 指定合同、指定表型、id 小于 [beforeId] 的最近一条抄表（首页异常检测用）
+  Future<MeterEvent?> meterBefore(
+      int contractId, MeterKind kind, int beforeId) async {
+    final rows = await (_db.select(_db.meterEvents)
+          ..where((t) =>
+              t.contractId.equals(contractId) &
+              t.kind.equalsValue(kind) &
+              t.id.isSmallerOrEqualValue(beforeId - 1))
+          ..orderBy([
+            (t) => OrderingTerm.desc(t.readingDate),
+            (t) => OrderingTerm.desc(t.id),
+          ])
+          ..limit(1))
+        .get();
+    return rows.isEmpty ? null : rows.first;
+  }
+
   /// 未计费预估（房租整月 + 已启用固定项 + 近 3 期水电均值）
   Future<EstimateResult> estimateCurrent(int contractId) async {
     final contract = await (_db.select(_db.contracts)
@@ -547,4 +567,38 @@ class BillingRepository {
       ),
     );
   }
+
+  /// 更新账单支付凭证图路径（bills.proof_path）
+  Future<void> updateProofPath(int billId, String? path) async {
+    await (_db.update(_db.bills)..where((t) => t.id.equals(billId))).write(
+      BillsCompanion(proofPath: Value(path)),
+    );
+  }
+
+  /// 账单分摊明细行（join roommates 拿室友名，按金额降序）
+  Future<List<SplitLineView>> billSplitLines(int billId) async {
+    final query = _db.select(_db.billSplits).join([
+      innerJoin(_db.roommates,
+          _db.roommates.id.equalsExp(_db.billSplits.roommateId)),
+    ])
+      ..where(_db.billSplits.billId.equals(billId))
+      ..orderBy([
+        OrderingTerm.desc(_db.billSplits.amountCents),
+      ]);
+    final rows = await query.get();
+    return rows
+        .map((r) => SplitLineView(
+              split: r.readTable(_db.billSplits),
+              roommateName: r.readTable(_db.roommates).name,
+            ))
+        .toList();
+  }
+}
+
+/// 分摊明细视图行（bill_splits × roommates.name）
+class SplitLineView {
+  SplitLineView({required this.split, required this.roommateName});
+
+  final BillSplit split;
+  final String roommateName;
 }

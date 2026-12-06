@@ -59,6 +59,10 @@ class _MeterEntryPageState extends ConsumerState<MeterEntryPage> {
   Uint8List? _waterPreview; // 已叠水印的预览
   Uint8List? _elecPreview;
   String? _photoError;
+  // 账期上下文（原型 notice 条 + 本单预览的房租/固定项口径）
+  ContractRow? _contract;
+  BillingPeriod? _period;
+  int _fixedCents = 0;
 
   @override
   void initState() {
@@ -81,12 +85,23 @@ class _MeterEntryPageState extends ConsumerState<MeterEntryPage> {
           widget.contractId, MeterKind.water);
       final periodE = await _repo.meterInCurrentPeriod(
           widget.contractId, MeterKind.electricity);
+      // 账期上下文：合同（交租日/月租）+ 当前账期 + 已启用固定项合计
+      final contractRepo = ref.read(contractRepositoryProvider);
+      final contract = await (ref.watch(appDatabaseProvider).select(
+              ref.watch(appDatabaseProvider).contracts)
+            ..where((t) => t.id.equals(widget.contractId)))
+          .getSingleOrNull();
+      final period = await _repo.currentPeriod(widget.contractId);
+      final fees = await contractRepo.activeFees(widget.contractId);
       if (!mounted) return;
       setState(() {
         _waterBaseline = periodW?.previousReading ?? latestW?.reading;
         _elecBaseline = periodE?.previousReading ?? latestE?.reading;
         _waterCorrecting = periodW != null;
         _elecCorrecting = periodE != null;
+        _contract = contract;
+        _period = period;
+        _fixedCents = fees.fold(0, (sum, f) => sum + f.amountCents);
         _loading = false;
       });
     } catch (e) {
@@ -133,9 +148,34 @@ class _MeterEntryPageState extends ConsumerState<MeterEntryPage> {
   }
 
   Widget _buildForm() {
+    final period = _period;
+    final dueDays =
+        period?.dueDate.difference(DateTime.now()).inDays;
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
       children: [
+        // 原型 notice 账期条：📅 12月账期 · 11/16 ~ 12/15 · 交租日 15 · 距到期 10 天
+        if (period != null)
+          Container(
+            width: double.infinity,
+            margin: const EdgeInsets.only(bottom: 12),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: appPalette(context, PaletteSlot.chipBg),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Text(
+              '📅 ${period.periodStart.month}月账期 · '
+              '${period.periodStart.month}/${period.periodStart.day} ~ '
+              '${period.periodEnd.month}/${period.periodEnd.day}'
+              '${dueDays != null && dueDays >= 0 ? ' · 距到期 $dueDays 天' : ''}',
+              style: TextStyle(
+                fontSize: 12.5,
+                height: 1.5,
+                color: appPalette(context, PaletteSlot.textSecondary),
+              ),
+            ),
+          ),
         _MeterInputCard(
           icon: '💧',
           title: '水表（m³）',
@@ -199,6 +239,8 @@ class _MeterEntryPageState extends ConsumerState<MeterEntryPage> {
             lastElec: _elecBaseline,
             waterPrice: _priceOf(MeterKind.water),
             elecPrice: _priceOf(MeterKind.electricity),
+            rentCents: _contract?.monthlyRentCents,
+            fixedCents: _fixedCents,
           ),
         ),
         const SizedBox(height: 18),
@@ -211,7 +253,18 @@ class _MeterEntryPageState extends ConsumerState<MeterEntryPage> {
                   child: CircularProgressIndicator(
                       strokeWidth: 2, color: Colors.white),
                 )
-              : const Text('保存并计费'),
+              : const Text('生成账单'),
+        ),
+        const SizedBox(height: 10),
+        Center(
+          child: Text(
+            '🔁 换了新表？先在「合同 → 换表登记」登记底数，读数才准确',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 12,
+              color: appPalette(context, PaletteSlot.textSecondary),
+            ),
+          ),
         ),
         // 底部留白：修正模式下内容超长，保存按钮会被底部 Tab 栏裁剪成
         // 不可点（accessibility 树缺失节点，需上滑才能点）——留出一屏
@@ -540,7 +593,7 @@ class _PhotoStrip extends StatelessWidget {
   }
 }
 
-/// 实时计费预览卡
+/// 实时计费预览卡（原型：本单预览 —— 房租 + 固定项 + 水电 + 合计）
 class _PreviewCard extends StatelessWidget {
   const _PreviewCard({
     required this.water,
@@ -549,6 +602,8 @@ class _PreviewCard extends StatelessWidget {
     required this.lastElec,
     required this.waterPrice,
     required this.elecPrice,
+    this.rentCents,
+    this.fixedCents = 0,
   });
 
   final double? water;
@@ -557,6 +612,8 @@ class _PreviewCard extends StatelessWidget {
   final double? lastElec;
   final double waterPrice;
   final double elecPrice;
+  final int? rentCents;
+  final int fixedCents;
 
   @override
   Widget build(BuildContext context) {
@@ -583,9 +640,13 @@ class _PreviewCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('实时计费预览',
+          const Text('本单预览',
               style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
           const SizedBox(height: 8),
+          // 房租（固定成本，不随读数变化）
+          _row('🏠 房租', '', rentCents == null ? '—' : formatCents(rentCents!)),
+          if (fixedCents > 0)
+            _row('📌 固定项', '', formatCents(fixedCents)),
           _row('💧 水表', arrow(lastWater, water),
               waterUsage == null ? null : '${_fmt(waterUsage)} m³'),
           _row('⚡ 电表', arrow(lastElec, elec),
@@ -594,13 +655,15 @@ class _PreviewCard extends StatelessWidget {
           Row(
             children: [
               const Expanded(
-                child: Text('水电小计',
+                child: Text('本单合计',
                     style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
               ),
               Text(
-                waterCost == null && elecCost == null
-                    ? '—'
-                    : formatCents(total),
+                rentCents == null
+                    ? (waterCost == null && elecCost == null
+                        ? '—'
+                        : formatCents(total + fixedCents))
+                    : formatCents(rentCents! + fixedCents + total),
                 style: const TextStyle(
                     fontSize: 17,
                     fontWeight: FontWeight.w800,
@@ -610,7 +673,7 @@ class _PreviewCard extends StatelessWidget {
           ),
           const SizedBox(height: 4),
           const Text(
-            '保存后自动并入当前账单（房租 + 水电 + 固定项）',
+            '水电按本次读数计费，房租与固定项按账单口径计入；生成后可在账单详情调整',
             style: TextStyle(fontSize: 12, color: Color(0xFF8E8E93)),
           ),
         ],

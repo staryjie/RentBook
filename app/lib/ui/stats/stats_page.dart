@@ -30,7 +30,22 @@ class StatsPage extends ConsumerWidget {
     final metersAsync = ref.watch(statsMetersProvider);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('统计')),
+      appBar: AppBar(
+        title: const Text('统计'),
+        // 原型 nav 右侧「当前合同」：口径切换入口（当前仅单合同，提示口径）
+        actions: [
+          TextButton(
+            onPressed: () => ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('统计口径：当前合同 / 全部历史')),
+            ),
+            child: const Text('当前合同',
+                style: TextStyle(
+                    fontSize: 14,
+                    color: RentBookColors.primary,
+                    fontWeight: FontWeight.w500)),
+          ),
+        ],
+      ),
       body: billsAsync.when(
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (e, _) => Center(child: Text('加载失败：$e')),
@@ -46,6 +61,9 @@ class StatsPage extends ConsumerWidget {
               error: (e, _) => Text('水电趋势加载失败：$e'),
               data: (meters) => _TrendCard(meters: meters),
             ),
+            const SizedBox(height: 16),
+            // 原型第三张图卡：费用构成 donut + 口径分段控件
+            _DonutCard(bills: bills),
           ],
         ),
       ),
@@ -53,7 +71,7 @@ class StatsPage extends ConsumerWidget {
   }
 }
 
-/// 统计卡：已交合计 / 已交期数 / 待交期数 / 近12月月均
+/// 统计卡（原型 2×2：月均总支出 / 近 6 期合计 / 水电占比 / 已交 · 待交）
 class _SummaryCards extends StatelessWidget {
   const _SummaryCards({required this.bills});
 
@@ -62,40 +80,51 @@ class _SummaryCards extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = statsSummary(bills);
-    final months = monthlyAggregate(bills, months: 12, today: DateTime.now());
-    final avg = months.isEmpty
-        ? 0
-        : (months.fold<int>(0, (sum, m) => sum + m.totalCents) / months.length).round();
+    final months = monthlyAggregate(bills, months: 6, today: DateTime.now());
+    final total = months.fold<int>(0, (sum, m) => sum + m.totalCents);
+    final utility = months.fold<int>(0, (sum, m) => sum + m.waterCents + m.elecCents);
+    final avg = months.isEmpty ? 0 : (total / months.length).round();
+    final ratio = total == 0 ? '0%' : '${(utility / total * 100).toStringAsFixed(1)}%';
 
-    return Row(
+    return GridView.count(
+      crossAxisCount: 2,
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      mainAxisSpacing: 10,
+      crossAxisSpacing: 10,
+      childAspectRatio: 2.2,
       children: [
-        _card(context, '已交合计', formatCents(s.paidTotalCents), RentBookColors.green),
-        const SizedBox(width: 10),
-        _card(context, '已交期数', '${s.paidCount}', RentBookColors.primary),
-        const SizedBox(width: 10),
-        _card(context, '待交期数', '${s.unpaidCount}', RentBookColors.elec),
-        const SizedBox(width: 10),
-        _card(context, '月均支出', formatCents(avg), RentBookColors.fixed),
+        _card(context, '月均总支出', formatCents(avg), RentBookColors.primary),
+        _card(context, '近 6 期合计', formatCents(total), RentBookColors.green),
+        _card(context, '水电占比', ratio, RentBookColors.elec),
+        _card(context, '已交 / 待交', '${s.paidCount} / ${s.unpaidCount}',
+            RentBookColors.fixed),
       ],
     );
   }
 
-  Widget _card(BuildContext context, String label, String value, Color color) => Expanded(
-        child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 14),
-          decoration: BoxDecoration(
-            color: Theme.of(context).colorScheme.surfaceContainerHighest,
-            borderRadius: BorderRadius.circular(14),
-          ),
-          child: Column(
-            children: [
-              Text(value,
-                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: color),
-                  overflow: TextOverflow.ellipsis),
-              const SizedBox(height: 4),
-              Text(label, style: TextStyle(fontSize: 11, color: appPalette(context, PaletteSlot.textSecondary))),
-            ],
-          ),
+  Widget _card(BuildContext context, String label, String value, Color color) =>
+      Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: BoxDecoration(
+          color: appPalette(context, PaletteSlot.card),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: appPalette(context, PaletteSlot.border)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Text(label,
+                style: TextStyle(
+                    fontSize: 12,
+                    color: appPalette(context, PaletteSlot.textSecondary))),
+            const SizedBox(height: 4),
+            Text(value,
+                style: TextStyle(
+                    fontSize: 20, fontWeight: FontWeight.w700, color: color),
+                overflow: TextOverflow.ellipsis),
+          ],
         ),
       );
 }
@@ -108,9 +137,18 @@ class _BarCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final data = monthlyAggregate(bills, months: 12, today: DateTime.now());
+    final data = monthlyAggregate(bills, months: 6, today: DateTime.now());
     return _SectionCard(
       title: '月度支出构成',
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text('近 6 期 ▾',
+              style: TextStyle(
+                  fontSize: 12,
+                  color: appPalette(context, PaletteSlot.textTertiary))),
+        ],
+      ),
       child: data.isEmpty
           ? const Padding(
               padding: EdgeInsets.all(24),
@@ -126,11 +164,17 @@ class _BarCard extends StatelessWidget {
                 Wrap(
                   spacing: 14,
                   runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     _legend(RentBookColors.primary, '房租'),
                     _legend(RentBookColors.water, '水费'),
                     _legend(RentBookColors.elec, '电费'),
                     _legend(RentBookColors.fixed, '固定项'),
+                    Text('点击柱子查看当月 →',
+                        style: TextStyle(
+                            fontSize: 11,
+                            color: appPalette(
+                                context, PaletteSlot.textTertiary))),
                   ],
                 ),
               ],
@@ -269,6 +313,11 @@ class _TrendCardState extends State<_TrendCard> {
                   children: [
                     _legend(RentBookColors.water, '水费'),
                     _legend(RentBookColors.elec, '电费'),
+                    Text('❗ 异常月标记',
+                        style: TextStyle(
+                            fontSize: 11,
+                            color: appPalette(
+                                context, PaletteSlot.textTertiary))),
                   ],
                 ),
               ],
@@ -374,6 +423,138 @@ class _TrendCardState extends State<_TrendCard> {
       lineBarsData: [line(spotsW, RentBookColors.water), line(spotsE, RentBookColors.elec)],
     );
   }
+
+  Widget _legend(Color c, String label) => Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(width: 10, height: 10, decoration: BoxDecoration(color: c, borderRadius: BorderRadius.circular(3))),
+          const SizedBox(width: 5),
+          Text(label, style: const TextStyle(fontSize: 12, color: Color(0xFF666F7D))),
+        ],
+      );
+}
+
+/// 费用构成 donut 卡（原型：近12期/近6期/全部 分段 + 中空环 + 中心月均 + 图例百分比）
+class _DonutCard extends StatefulWidget {
+  const _DonutCard({required this.bills});
+
+  final List<StatsBill> bills;
+
+  @override
+  State<_DonutCard> createState() => _DonutCardState();
+}
+
+class _DonutCardState extends State<_DonutCard> {
+  int _window = 6; // 6 / 12 / 0=全部
+
+  @override
+  Widget build(BuildContext context) {
+    final months = monthlyAggregate(widget.bills,
+        months: _window == 0 ? 120 : _window, today: DateTime.now());
+    final rent = months.fold<int>(0, (s, m) => s + m.rentCents);
+    final water = months.fold<int>(0, (s, m) => s + m.waterCents);
+    final elec = months.fold<int>(0, (s, m) => s + m.elecCents);
+    final fixed = months.fold<int>(0, (s, m) => s + m.fixedCents);
+    final total = rent + water + elec + fixed;
+    final avg = months.isEmpty ? 0 : (total / months.length).round();
+    String pct(int v) => total == 0 ? '0%' : '${(v / total * 100).toStringAsFixed(1)}%';
+
+    return _SectionCard(
+      title: '费用构成',
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _seg('近12期', 12),
+          _seg('近6期', 6),
+          _seg('全部', 0),
+        ],
+      ),
+      child: total == 0
+          ? const Padding(
+              padding: EdgeInsets.all(24),
+              child: Center(child: Text('暂无账单数据', style: TextStyle(color: Color(0xFF8E8E93)))),
+            )
+          : Column(
+              children: [
+                SizedBox(
+                  height: 168,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      PieChart(
+                        PieChartData(
+                          sectionsSpace: 2,
+                          centerSpaceRadius: 54,
+                          sections: [
+                            _section(rent, RentBookColors.primary),
+                            _section(water, RentBookColors.water),
+                            _section(elec, RentBookColors.elec),
+                            _section(fixed, RentBookColors.fixed),
+                          ],
+                        ),
+                        duration: const Duration(milliseconds: 250),
+                      ),
+                      Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(formatCents(avg),
+                              style: const TextStyle(
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.w800,
+                                  color: RentBookColors.primary)),
+                          Text('月均',
+                              style: TextStyle(
+                                  fontSize: 11,
+                                  color: appPalette(
+                                      context, PaletteSlot.textSecondary))),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 14,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    _legend(RentBookColors.primary, '房租 ${pct(rent)}'),
+                    _legend(RentBookColors.water, '水 ${pct(water)}'),
+                    _legend(RentBookColors.elec, '电 ${pct(elec)}'),
+                    _legend(RentBookColors.fixed, '固定 ${pct(fixed)}'),
+                  ],
+                ),
+              ],
+            ),
+    );
+  }
+
+  PieChartSectionData _section(int cents, Color color) => PieChartSectionData(
+        value: cents.toDouble(),
+        color: color,
+        title: '',
+        radius: 34,
+        showTitle: false,
+      );
+
+  Widget _seg(String label, int window) => GestureDetector(
+        onTap: () => setState(() => _window = window),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+          decoration: BoxDecoration(
+            color: _window == window
+                ? RentBookColors.primary
+                : Colors.transparent,
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Text(label,
+              style: TextStyle(
+                  fontSize: 11,
+                  color: _window == window
+                      ? Colors.white
+                      : appPalette(context, PaletteSlot.textTertiary))),
+        ),
+      );
 
   Widget _legend(Color c, String label) => Row(
         mainAxisSize: MainAxisSize.min,

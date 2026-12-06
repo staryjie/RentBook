@@ -9,6 +9,8 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../../core/money.dart';
 import '../../core/theme.dart';
@@ -52,9 +54,13 @@ class _BillDetailPageState extends ConsumerState<BillDetailPage> {
                 children: [
                   _SummaryCard(view: view),
                   const SizedBox(height: 12),
-                  _DetailCard(view: view),
+                  _DetailCard(view: view, repo: repo, meters: meters),
+                  const SizedBox(height: 12),
+                  _ProofCard(view: view),
                   const SizedBox(height: 12),
                   _MeterCard(meters: meters),
+                  const SizedBox(height: 12),
+                  _SplitCard(view: view),
                   const SizedBox(height: 16),
                   OutlinedButton.icon(
                     icon: const Icon(Icons.ios_share, size: 18),
@@ -65,7 +71,7 @@ class _BillDetailPageState extends ConsumerState<BillDetailPage> {
                   if (view.bill.status != BillDbStatus.paid) ...[
                     FilledButton(
                       onPressed: () => _showPaySheet(context, view),
-                      child: const Text('标记已交'),
+                      child: const Text('✅ 标记已交'),
                     ),
                     const SizedBox(height: 10),
                     OutlinedButton(
@@ -76,7 +82,7 @@ class _BillDetailPageState extends ConsumerState<BillDetailPage> {
                     const SizedBox(height: 10),
                     OutlinedButton(
                       onPressed: () => _showAdjustSheet(context, view),
-                      child: const Text('手动调整'),
+                      child: const Text('手动调整金额'),
                     ),
                   ] else ...[
                     _PaidInfoCard(view: view),
@@ -120,7 +126,7 @@ class _BillDetailPageState extends ConsumerState<BillDetailPage> {
   }
 }
 
-/// 顶部合计卡
+/// 顶部合计卡（原型 L228-232：白底居中 —— 账期/大金额/状态徽章）
 class _SummaryCard extends StatelessWidget {
   const _SummaryCard({required this.view});
 
@@ -133,60 +139,44 @@ class _SummaryCard extends StatelessWidget {
       BillDbStatus.paid => ('已交', appPalette(context, PaletteSlot.badgeGreenBg), const Color(0xFF34C759)),
       BillDbStatus.pending => ('待交', appPalette(context, PaletteSlot.badgeOrangeBg), const Color(0xFFFF9500)),
       BillDbStatus.overdue => ('逾期', appPalette(context, PaletteSlot.badgeRedBg), const Color(0xFFFF3B30)),
-      BillDbStatus.upcoming => ('未开始', appPalette(context, PaletteSlot.chipBg), appPalette(context, PaletteSlot.textSecondary)),
+      BillDbStatus.upcoming => ('未开始', appPalette(context, PaletteSlot.badgeGreyBg), appPalette(context, PaletteSlot.textSecondary)),
     };
+    // 已交徽章带支付方式（原型「已交 · 11-14 微信支付」）
+    final badgeText = status == BillDbStatus.paid && view.bill.payMethod != null
+        ? '$label · ${view.bill.payMethod}'
+        : label;
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(18),
+      padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 16),
       decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [RentBookColors.primaryLight, RentBookColors.primary],
-        ),
+        color: appPalette(context, PaletteSlot.card),
         borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: appPalette(context, PaletteSlot.border)),
       ),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  '${view.periodStart.month}/${view.periodStart.day} - ${view.periodEnd.month}/${view.periodEnd.day}',
-                  style: const TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w600,
-                    color: Colors.white,
-                  ),
-                ),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-                decoration:
-                    BoxDecoration(color: bg, borderRadius: BorderRadius.circular(999)),
-                child: Text(label, style: TextStyle(fontSize: 12, color: fg)),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          const Text(
-            '本期应付',
-            style: TextStyle(fontSize: 12, color: Colors.white70),
-          ),
-          const SizedBox(height: 4),
           Text(
-            formatCents(view.bill.totalCents),
-            style: const TextStyle(
-              fontSize: 32,
-              fontWeight: FontWeight.w800,
-              color: Colors.white,
+            '${view.periodStart.month}月账期 · ${view.periodStart.month}/${view.periodStart.day} ~ ${view.periodEnd.month}/${view.periodEnd.day}',
+            style: TextStyle(
+              fontSize: 13,
+              color: appPalette(context, PaletteSlot.textSecondary),
             ),
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 8),
           Text(
-            '${view.contractTitle} · 交租日 ${view.dueDate.month}/${view.dueDate.day}',
-            style: TextStyle(fontSize: 12, color: Colors.white.withOpacity(0.85)),
+            formatCents(view.bill.totalCents),
+            style: TextStyle(
+              fontSize: 34,
+              fontWeight: FontWeight.w800,
+              color: appPalette(context, PaletteSlot.textPrimary),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+            decoration:
+                BoxDecoration(color: bg, borderRadius: BorderRadius.circular(999)),
+            child: Text(badgeText, style: TextStyle(fontSize: 12, color: fg)),
           ),
         ],
       ),
@@ -194,22 +184,33 @@ class _SummaryCard extends StatelessWidget {
   }
 }
 
-/// 费用明细卡
+/// 费用明细卡（原型 L233-243：图标行 + 用量×单价标注 + 固定项 + 小计/调整/应付）
 class _DetailCard extends StatelessWidget {
-  const _DetailCard({required this.view});
+  const _DetailCard({required this.view, required this.repo, this.meters = const []});
 
   final BillView view;
+  final BillingRepository repo;
+  final List<MeterEvent> meters;
 
   @override
   Widget build(BuildContext context) {
     final b = view.bill;
+    final water = _meterOf(MeterKind.water);
+    final elec = _meterOf(MeterKind.electricity);
     return _SectionCard(
       title: '费用明细',
       children: [
-        _kv(context, '基本房租', formatCents(b.rentCents)),
-        if (b.waterCents > 0) _kv(context, '水费', formatCents(b.waterCents)),
-        if (b.elecCents > 0) _kv(context, '电费', formatCents(b.elecCents)),
-        if (b.fixedCents > 0) _kv(context, '固定费用', formatCents(b.fixedCents)),
+        _kv(context, '🏠 基本房租', formatCents(b.rentCents)),
+        // 水电行带「用量 × 单价」标注（原型「10.8 m³ × ¥5.5」）
+        if (b.waterCents > 0)
+          _kv(context,
+              '💧 水费${_usageNote(water, 'm³', repo.currentUnitPrice(view.bill.contractId, MeterKind.water))}',
+              formatCents(b.waterCents)),
+        if (b.elecCents > 0)
+          _kv(context,
+              '⚡ 电费${_usageNote(elec, 'kWh', repo.currentUnitPrice(view.bill.contractId, MeterKind.electricity))}',
+              formatCents(b.elecCents)),
+        if (b.fixedCents > 0) _kv(context, '🧹 固定费用（合同项）', formatCents(b.fixedCents)),
         if (b.adjustCents != 0)
           _kv(
             context,
@@ -220,23 +221,56 @@ class _DetailCard extends StatelessWidget {
                 : const Color(0xFFFF9500),
           ),
         const Divider(height: 18),
-        _kv(context, '合计', formatCents(b.totalCents), bold: true),
+        // 小计（不含调整）→ 应付（原型 L240/242）
+        _kv(context, '小计', formatCents(view.subtotalCents),
+            bold: true,
+            valueColor: RentBookColors.primary),
+        _kv(context, '应付', formatCents(b.totalCents), bold: true),
       ],
     );
   }
 
-  Widget _kv(BuildContext context, String k, String v, {bool bold = false, Color? valueColor}) => Padding(
+  /// 本账单对应账期的抄表行（水/电各一条，取 reading 最大那条——修正替换后同表型可有多行）
+  MeterEvent? _meterOf(MeterKind kind) {
+    MeterEvent? best;
+    for (final m in meters) {
+      if (m.kind != kind) continue;
+      if (best == null || m.reading > best.reading) best = m;
+    }
+    return best;
+  }
+
+  /// 「（10.8 m³ × ¥5.5）」标注：抄表缺失时退化为空
+  String _usageNote(MeterEvent? m, String unit, double unitPrice) {
+    if (m == null) return '';
+    final usage = m.reading - m.previousReading;
+    if (usage <= 0) return '';
+    final p = unitPrice == unitPrice.roundToDouble()
+        ? unitPrice.round().toString()
+        : unitPrice.toString();
+    return '（${_fmt(usage)} $unit × ¥$p）';
+  }
+
+  String _fmt(double v) =>
+      v == v.roundToDouble() ? v.round().toString() : v.toStringAsFixed(1);
+
+  Widget _kv(BuildContext context, String k, String v,
+          {bool bold = false, Color? valueColor}) =>
+      Padding(
         padding: const EdgeInsets.symmetric(vertical: 5),
         child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Expanded(
               child: Text(k,
                   style: TextStyle(
                     fontSize: 14,
+                    height: 1.35,
                     color: appPalette(context, PaletteSlot.chipText),
                     fontWeight: bold ? FontWeight.w600 : FontWeight.w400,
                   )),
             ),
+            const SizedBox(width: 8),
             Text(
               v,
               style: TextStyle(
@@ -250,7 +284,233 @@ class _DetailCard extends StatelessWidget {
       );
 }
 
-/// 抄表记录卡
+/// 支付凭证卡（原型 L244-254：凭证缩略图 + 补传/更换 + 隐私说明）
+///
+/// proofPath 存在 → 缩略图（点击全屏）；不存在 → 「补传/更换」入口。
+/// 已交账单才显示凭证区；未交账单提示在标记已交时附加。
+class _ProofCard extends ConsumerStatefulWidget {
+  const _ProofCard({required this.view});
+
+  final BillView view;
+
+  @override
+  ConsumerState<_ProofCard> createState() => _ProofCardState();
+}
+
+class _ProofCardState extends ConsumerState<_ProofCard> {
+  final _picker = ImagePicker();
+  bool _uploading = false;
+  String? _error;
+
+  @override
+  Widget build(BuildContext context) {
+    final paid = widget.view.bill.status == BillDbStatus.paid;
+    final proof = widget.view.bill.proofPath;
+    return _SectionCard(
+      title: '支付凭证',
+      children: [
+        if (!paid)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 4),
+            child: Text(
+              '标记已交时可附加转账/打款截图（可选）',
+              style: TextStyle(fontSize: 13, color: Color(0xFF8E8E93)),
+            ),
+          )
+        else ...[
+          if (proof != null)
+            GestureDetector(
+              onTap: () => _showPhoto(context, proof),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(10),
+                child: SizedBox(
+                  width: 132,
+                  height: 132,
+                  child: Image.file(
+                    File(proof),
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, __, ___) => Container(
+                      color: appPalette(context, PaletteSlot.chipBg),
+                      alignment: Alignment.center,
+                      child: const Text('🧾',
+                          style: TextStyle(fontSize: 32)),
+                    ),
+                  ),
+                ),
+              ),
+            )
+          else
+            Container(
+              width: 132,
+              height: 132,
+              decoration: BoxDecoration(
+                border: Border.all(
+                    color: appPalette(context, PaletteSlot.border),
+                    style: BorderStyle.solid),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              alignment: Alignment.center,
+              child: const Text('🧾', style: TextStyle(fontSize: 32)),
+            ),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            icon: _uploading
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child:
+                        CircularProgressIndicator(strokeWidth: 2))
+                : const Icon(Icons.photo_camera_outlined, size: 18),
+            label: Text(proof == null ? '补传凭证' : '更换凭证'),
+            onPressed: _uploading ? null : _pickProof,
+          ),
+        ],
+        if (_error != null) ...[
+          const SizedBox(height: 6),
+          Text(_error!,
+              style: const TextStyle(
+                  fontSize: 12, color: Color(0xFFFF3B30))),
+        ],
+        const SizedBox(height: 6),
+        Text(
+          '💡 仅本机存档备查，随 iCloud 备份',
+          style: TextStyle(
+              fontSize: 12,
+              color: appPalette(context, PaletteSlot.textSecondary)),
+        ),
+      ],
+    );
+  }
+
+  /// 相册选图 → 拷入 Documents/photos/ → 回写 bills.proof_path
+  Future<void> _pickProof() async {
+    setState(() {
+      _error = null;
+      _uploading = true;
+    });
+    try {
+      final x = await _picker.pickImage(
+          source: ImageSource.gallery, imageQuality: 85, maxWidth: 1600);
+      if (x == null) return;
+      final docs = await getApplicationDocumentsDirectory();
+      final dir = Directory('${docs.path}/photos');
+      if (!dir.existsSync()) dir.createSync(recursive: true);
+      final stamp = DateTime.now().millisecondsSinceEpoch;
+      final file =
+          File('${dir.path}/proof_${widget.view.bill.id}_$stamp.jpg');
+      await file.writeAsBytes(await x.readAsBytes());
+      await ref
+          .read(billingRepositoryProvider)
+          .updateProofPath(widget.view.bill.id, file.path);
+      setState(() {});
+    } catch (e) {
+      setState(() => _error = '凭证保存失败：$e');
+    } finally {
+      if (mounted) setState(() => _uploading = false);
+    }
+  }
+
+  void _showPhoto(BuildContext context, String path) {
+    Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => Scaffold(
+        appBar: AppBar(title: const Text('支付凭证')),
+        body: Center(
+          child: InteractiveViewer(
+            maxScale: 4,
+            child: Image.file(File(path),
+                errorBuilder: (_, __, ___) => const Text('照片已移动或删除')),
+          ),
+        ),
+      ),
+    ));
+  }
+}
+
+/// 分摊卡（原型 L272-281：有室友 → 分摊明细；无室友 → 空态 + 去添加链接）
+class _SplitCard extends ConsumerWidget {
+  const _SplitCard({required this.view});
+
+  final BillView view;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final repo = ref.watch(billingRepositoryProvider);
+    return FutureBuilder<List<SplitLineView>>(
+      future: repo.billSplitLines(view.bill.id),
+      builder: (context, snap) {
+        final splits = snap.data ?? const <SplitLineView>[];
+        final hasData = splits.isNotEmpty;
+        return _SectionCard(
+          title: '合租分摊',
+          subtitle: hasData ? '${splits.length} 条分摊' : '添加室友后启用',
+          children: [
+            if (!hasData)
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '未添加室友 · 无分摊，账单全额计入个人支出',
+                    style: TextStyle(
+                        fontSize: 13,
+                        height: 1.6,
+                        color: appPalette(
+                            context, PaletteSlot.textSecondary)),
+                  ),
+                  const SizedBox(height: 4),
+                  GestureDetector(
+                    onTap: () =>
+                        context.push('/contracts/${view.bill.contractId}/roommates'),
+                    child: const Text(
+                      '去添加室友 ›',
+                      style: TextStyle(
+                          fontSize: 13,
+                          color: RentBookColors.primary,
+                          fontWeight: FontWeight.w500),
+                    ),
+                  ),
+                ],
+              )
+            else
+              for (final s in splits)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '${s.roommateName} · ${s.split.kind == SplitKind.water ? '水' : '电'}',
+                          style: TextStyle(
+                              fontSize: 14,
+                              color: appPalette(
+                                  context, PaletteSlot.textPrimary)),
+                        ),
+                      ),
+                      Text(
+                        formatCents(s.split.amountCents),
+                        style: const TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            color: RentBookColors.primary),
+                      ),
+                    ],
+                  ),
+                ),
+            const SizedBox(height: 6),
+            Text(
+              '💡 房租与固定项默认不分摊；分摊明细随月账单一并分享',
+              style: TextStyle(
+                  fontSize: 12,
+                  color: appPalette(context, PaletteSlot.textSecondary)),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+
+/// 抄表记录卡（原型 L255-271：读数行 + 照片缩略图 + 补拍入口 + 隐私说明）
 class _MeterCard extends StatelessWidget {
   const _MeterCard({required this.meters});
 
@@ -269,60 +529,109 @@ class _MeterCard extends StatelessWidget {
               style: TextStyle(fontSize: 13, color: Color(0xFF8E8E93)),
             ),
           )
-        else
+        else ...[
+          // 读数行（原型「1075.6 → 1086.4」）
           for (final m in meters)
             Padding(
-              padding: const EdgeInsets.symmetric(vertical: 6),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+              padding: const EdgeInsets.symmetric(vertical: 5),
+              child: Row(
                 children: [
-                  Row(
-                    children: [
-                      Text(
-                        m.kind == MeterKind.water ? '💧 水表' : '⚡ 电表',
-                        style: const TextStyle(fontSize: 14),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Text(
-                          '${_fmtReading(m.previousReading)} → ${_fmtReading(m.reading)}',
-                          style: const TextStyle(
-                              fontSize: 14, fontWeight: FontWeight.w500),
-                        ),
-                      ),
-                      Text(
-                        '${_fmtReading(m.reading - m.previousReading)} ${m.kind == MeterKind.water ? 'm³' : 'kWh'}',
-                        style: const TextStyle(
-                            fontSize: 13, color: Color(0xFF8E8E93)),
-                      ),
-                    ],
+                  Text(
+                    m.kind == MeterKind.water ? '💧 水表' : '⚡ 电表',
+                    style: TextStyle(
+                        fontSize: 14,
+                        color: appPalette(context, PaletteSlot.chipText)),
                   ),
-                  if (m.photoPath != null) ...[
-                    const SizedBox(height: 6),
-                    GestureDetector(
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      '${_fmtReading(m.previousReading)} → ${_fmtReading(m.reading)}',
+                      style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w500,
+                          color:
+                              appPalette(context, PaletteSlot.textPrimary)),
+                    ),
+                  ),
+                  Text(
+                    '${_fmtReading(m.reading - m.previousReading)} ${m.kind == MeterKind.water ? 'm³' : 'kWh'}',
+                    style: TextStyle(
+                        fontSize: 13,
+                        color: appPalette(
+                            context, PaletteSlot.textSecondary)),
+                  ),
+                ],
+              ),
+            ),
+          // 照片缩略图行（原型双列缩略图 + 补拍入口）
+          if (meters.any((m) => m.photoPath != null)) ...[
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                for (final m in meters.where((m) => m.photoPath != null))
+                  Padding(
+                    padding: const EdgeInsets.only(right: 10),
+                    child: GestureDetector(
                       onTap: () => _showPhoto(context, m.photoPath!),
                       child: ClipRRect(
                         borderRadius: BorderRadius.circular(10),
-                        child: Image.file(
-                          File(m.photoPath!),
-                          height: 132,
-                          width: double.infinity,
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, __, ___) => Container(
-                            height: 44,
-                            alignment: Alignment.center,
-                            color: appPalette(context, PaletteSlot.chipBg),
-                            child: const Text('照片已移动或删除',
-                                style: TextStyle(
-                                    fontSize: 12, color: Color(0xFF8E8E93))),
+                        child: SizedBox(
+                          width: 96,
+                          height: 96,
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              Image.file(
+                                File(m.photoPath!),
+                                fit: BoxFit.cover,
+                                errorBuilder: (_, __, ___) => Container(
+                                  color: appPalette(
+                                      context, PaletteSlot.chipBg),
+                                  alignment: Alignment.center,
+                                  child: Text(
+                                      m.kind == MeterKind.water
+                                          ? '🚰'
+                                          : '⚡',
+                                      style: const TextStyle(
+                                          fontSize: 26)),
+                                ),
+                              ),
+                              // 底部水印信息条（原型 .wm：时间 + 读数值）
+                              Positioned(
+                                left: 0,
+                                right: 0,
+                                bottom: 0,
+                                child: Container(
+                                  color: Colors.black54,
+                                  padding: const EdgeInsets.fromLTRB(
+                                      6, 3, 6, 3),
+                                  child: Text(
+                                    '📷 ${_fmtReading(m.reading)} ${m.kind == MeterKind.water ? 'm³' : 'kWh'}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                        fontSize: 10,
+                                        color: Colors.white),
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ),
                     ),
-                  ],
-                ],
-              ),
+                  ),
+              ],
             ),
+          ],
+          const SizedBox(height: 8),
+          Text(
+            '💡 照片自动叠加时间水印与读数值；定位默认关闭（隐私）',
+            style: TextStyle(
+                fontSize: 12,
+                color: appPalette(context, PaletteSlot.textSecondary)),
+          ),
+        ],
       ],
     );
   }
@@ -391,9 +700,17 @@ class _PaidInfoCard extends StatelessWidget {
 
 /// 通用分组卡
 class _SectionCard extends StatelessWidget {
-  const _SectionCard({required this.title, required this.children});
+  const _SectionCard({
+    required this.title,
+    required this.children,
+    this.subtitle,
+  });
 
   final String title;
+
+  /// 标题右侧的灰色小字（原型 h3 里的 span.sub，如「添加室友后启用」）
+  final String? subtitle;
+
   final List<Widget> children;
 
   @override
@@ -409,8 +726,22 @@ class _SectionCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(title,
-              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              Text(title,
+                  style:
+                      const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+              if (subtitle != null) ...[
+                const SizedBox(width: 8),
+                Text(subtitle!,
+                    style: TextStyle(
+                        fontSize: 12,
+                        color: appPalette(context, PaletteSlot.textSecondary))),
+              ],
+            ],
+          ),
           const SizedBox(height: 6),
           ...children,
         ],

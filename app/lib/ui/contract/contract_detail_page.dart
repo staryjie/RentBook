@@ -32,7 +32,16 @@ class _ContractDetailPageState extends ConsumerState<ContractDetailPage> {
     final db = ref.watch(appDatabaseProvider);
     final roommates = ref.watch(contractRepositoryProvider).watchRoommates(widget.id);
     return Scaffold(
-      appBar: AppBar(title: const Text('合同详情')),
+      appBar: AppBar(
+        title: const Text('合同详情'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.edit_outlined),
+            tooltip: '编辑合同',
+            onPressed: () => context.push('/contracts/${widget.id}/edit'),
+          ),
+        ],
+      ),
       body: FutureBuilder(
         future: db.getContract(widget.id),
         builder: (context, snap) {

@@ -66,6 +66,12 @@ GoRouter buildRouter() => GoRouter(
           builder: (_, __) => const ContractEditPage(),
         ),
         GoRoute(
+          path: '/contracts/:id/edit',
+          builder: (_, state) => ContractEditPage(
+            contractId: int.parse(state.pathParameters['id']!),
+          ),
+        ),
+        GoRoute(
           path: '/contracts/:id',
           builder: (_, state) => ContractDetailPage(
             id: int.parse(state.pathParameters['id']!),
