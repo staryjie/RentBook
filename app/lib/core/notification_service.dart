@@ -1,0 +1,118 @@
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:timezone/data/latest_all.dart' as tz;
+import 'package:timezone/timezone.dart' as tz;
+
+import '../domain/reminder_engine.dart';
+
+/// 通知服务：把提醒引擎的计划落到系统通知。
+///
+/// - iOS：UNUserNotificationCenter，pending 上限 64 条（引擎侧已限量）
+/// - Android 12+：inexactAllowWhileIdle，避免申请 SCHEDULE_EXACT_ALARM 特殊权限
+/// - 触发时刻统一本地 09:00（tz.local）
+class NotificationService {
+  NotificationService._();
+
+  static final NotificationService instance = NotificationService._();
+
+  final FlutterLocalNotificationsPlugin _plugin = FlutterLocalNotificationsPlugin();
+
+  bool _inited = false;
+
+  /// 初始化（App 启动时调用一次）；返回是否已获得通知权限。
+  Future<bool> init() async {
+    if (_inited) return true;
+    tz.initializeTimeZones();
+    // iOS/Android 通用初始化；深链由 onDidReceiveNotificationResponse 回调处理
+    const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
+    const iosInit = DarwinInitializationSettings(
+      requestAlertPermission: true,
+      requestBadgePermission: true,
+      requestSoundPermission: true,
+    );
+    await _plugin.initialize(
+      const InitializationSettings(android: androidInit, iOS: iosInit),
+      onDidReceiveNotificationResponse: _onTap,
+    );
+    _inited = true;
+    return await requestPermission();
+  }
+
+  /// 请求通知权限（iOS 弹窗 / Android 13+ 运行时权限）。
+  Future<bool> requestPermission() async {
+    // iOS
+    final ios = _plugin.resolvePlatformSpecificImplementation<IOSFlutterLocalNotificationsPlugin>();
+    if (ios != null) {
+      final granted = await ios.requestPermissions(alert: true, badge: true, sound: true);
+      return granted ?? false;
+    }
+    // Android 13+
+    final android = _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+    if (android != null) {
+      return await android.requestNotificationsPermission() ?? false;
+    }
+    return false;
+  }
+
+  static void Function(String payload)? _onTapHandler;
+
+  /// 注册通知点击回调（深链跳转）
+  static set onTapHandler(void Function(String payload)? handler) => _onTapHandler = handler;
+
+  static Future<void> _onTap(NotificationResponse resp) async {
+    final payload = resp.payload;
+    if (payload != null && payload.isNotEmpty) {
+      _onTapHandler?.call(payload);
+    }
+  }
+
+  /// 清空本 App 全部 pending 通知（重排前的标准动作）
+  Future<void> cancelAll() => _plugin.cancelAll();
+
+  /// 立即展示一条测试通知（验证权限与展示链路）
+  Future<void> showTestNotification() async {
+    const details = NotificationDetails(
+      android: AndroidNotificationDetails(
+        'rent-reminders',
+        '交租提醒',
+        channelDescription: '交租日多级提醒（提前 7/3/1 天、当天、逾期）',
+        importance: Importance.high,
+        priority: Priority.high,
+      ),
+      iOS: DarwinNotificationDetails(),
+    );
+    await _plugin.show(
+      999999,
+      '交租提醒 · 测试',
+      '这是一条测试通知。提醒将在交租日 09:00 准时到达。',
+      details,
+      payload: '/bills',
+    );
+  }
+
+  /// 按提醒计划逐条排入系统通知
+  Future<void> scheduleAll(List<ReminderPlanItem> plan, {String? amountBody}) async {
+    const details = NotificationDetails(
+      android: AndroidNotificationDetails(
+        'rent-reminders', // channel id
+        '交租提醒', // channel name
+        channelDescription: '交租日多级提醒（提前 7/3/1 天、当天、逾期）',
+        importance: Importance.high,
+        priority: Priority.high,
+      ),
+      iOS: DarwinNotificationDetails(),
+    );
+    for (final item in plan) {
+      final tzTime = tz.TZDateTime.from(item.scheduled, tz.local);
+      await _plugin.zonedSchedule(
+        item.id,
+        item.title,
+        item.body,
+        tzTime,
+        details,
+        payload: item.payload,
+        // Android 12+ 允许非精确触发（免 SCHEDULE_EXACT_ALARM 权限）
+        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+      );
+    }
+  }
+}
