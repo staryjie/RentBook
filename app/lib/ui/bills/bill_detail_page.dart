@@ -55,6 +55,12 @@ class _BillDetailPageState extends ConsumerState<BillDetailPage> {
                   const SizedBox(height: 12),
                   _MeterCard(meters: meters),
                   const SizedBox(height: 16),
+                  OutlinedButton.icon(
+                    icon: const Icon(Icons.ios_share, size: 18),
+                    label: const Text('分享月账单'),
+                    onPressed: () => _shareMonthly(context, view),
+                  ),
+                  const SizedBox(height: 10),
                   if (view.bill.status != BillDbStatus.paid) ...[
                     FilledButton(
                       onPressed: () => _showPaySheet(context, view),
@@ -97,6 +103,19 @@ class _BillDetailPageState extends ConsumerState<BillDetailPage> {
       isScrollControlled: true,
       builder: (_) => _AdjustSheet(billId: view.bill.id),
     ).then((_) => setState(() {}));
+  }
+
+  /// 分享月账单文本（M6：ExportService 生成纯文本 → 系统分享面板）
+  Future<void> _shareMonthly(BuildContext context, BillView view) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final text = await ref
+          .read(exportServiceProvider)
+          .monthlyBillText(view, splits: const []);
+      await ref.read(exportServiceProvider).shareText(text);
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('分享失败：$e')));
+    }
   }
 }
 

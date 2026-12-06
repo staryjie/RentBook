@@ -1,6 +1,9 @@
-/// 我的页 —— 提醒设置（M4 真实接线）/导入/备份/关于入口
+/// 我的页 —— 提醒设置（M4 真实接线）/导出备份（M6 真实接线）/关于入口
 library;
 
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -115,6 +118,108 @@ class _MePageState extends ConsumerState<MePage> {
     );
   }
 
+  // ============ M6：导出与备份 ============
+
+  /// 弹「导出 / 备份 / 恢复」选择面板
+  Future<void> _showDataSheet() async {
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetCtx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Text('📊', style: TextStyle(fontSize: 22)),
+              title: const Text('导出账单 CSV'),
+              subtitle: const Text('全部账单流水，Excel 可直接打开',
+                  style: TextStyle(fontSize: 12)),
+              onTap: () => Navigator.pop(sheetCtx, 'csv'),
+            ),
+            ListTile(
+              leading: const Text('☁️', style: TextStyle(fontSize: 22)),
+              title: const Text('备份全部数据（JSON）'),
+              subtitle: const Text('12 表全量导出，可用于换机与恢复',
+                  style: TextStyle(fontSize: 12)),
+              onTap: () => Navigator.pop(sheetCtx, 'backup'),
+            ),
+            ListTile(
+              leading: const Text('♻️', style: TextStyle(fontSize: 22)),
+              title: const Text('从备份恢复'),
+              subtitle: const Text('选择 JSON 备份文件，覆盖当前数据',
+                  style: TextStyle(fontSize: 12)),
+              onTap: () => Navigator.pop(sheetCtx, 'restore'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (action == 'csv') _exportCsv();
+    if (action == 'backup') _exportBackup();
+    if (action == 'restore') _confirmRestore();
+  }
+
+  /// 导出账单 CSV 并拉起分享
+  Future<void> _exportCsv() async {
+    final messenger = ScaffoldMessenger.of(context);
+    final path = await ref.read(exportServiceProvider).exportBillsCsv();
+    if (!mounted) return;
+    try {
+      await ref.read(exportServiceProvider).shareFile(path, subject: 'RentBook 账单导出');
+      messenger.showSnackBar(SnackBar(content: Text('CSV 已生成：$path')));
+    } on IOException catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('导出失败：$e')));
+    }
+  }
+
+  /// 全量 JSON 备份并拉起分享（保存到文件/iCloud 均可）
+  Future<void> _exportBackup() async {
+    final messenger = ScaffoldMessenger.of(context);
+    final path = await ref.read(exportServiceProvider).exportBackup();
+    if (!mounted) return;
+    try {
+      await ref.read(exportServiceProvider).shareFile(path, subject: 'RentBook 备份');
+      messenger.showSnackBar(SnackBar(content: Text('备份已生成：$path')));
+    } on IOException catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('备份失败：$e')));
+    }
+  }
+
+  /// 恢复前二次确认（覆盖式操作）→ 选文件 → 恢复
+  Future<void> _confirmRestore() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dlgCtx) => AlertDialog(
+        title: const Text('从备份恢复？'),
+        content: const Text('恢复会覆盖当前全部数据（合同/账单/抄表/分摊等），\n建议先做一次新备份。'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dlgCtx, false), child: const Text('取消')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: const Color(0xFFFF3B30)),
+            onPressed: () => Navigator.pop(dlgCtx, true),
+            child: const Text('选择文件并恢复'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    final picked = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['json']);
+    final jsonPath = picked?.files.singleOrNull?.path;
+    if (jsonPath == null || !mounted) return;
+
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final text = await File(jsonPath).readAsString();
+      await ref.read(exportServiceProvider).restoreBackup(text);
+      messenger.showSnackBar(const SnackBar(content: Text('恢复完成，数据已覆盖')));
+    } on FormatException catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('恢复失败：${e.message}')));
+    } on IOException catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('恢复失败：$e')));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -149,9 +254,14 @@ class _MePageState extends ConsumerState<MePage> {
                     onTap: _reschedule,
                   ),
                 ]),
-                const _Group(title: '数据', tiles: [
-                  _Tile(icon: '📥', label: '导入历史账单', note: 'CSV 映射导入 / 手动补录'),
-                  _Tile(icon: '☁️', label: '备份与恢复', note: 'iCloud 自动 · JSON 手动导出'),
+                _Group(title: '数据', tiles: [
+                  const _Tile(icon: '📥', label: '导入历史账单', note: 'CSV 映射导入 / 手动补录（规划中）'),
+                  _Tile(
+                    icon: '☁️',
+                    label: '导出与备份',
+                    note: 'CSV · JSON 备份 · 恢复（M6 已上线）',
+                    onTap: _showDataSheet,
+                  ),
                 ]),
                 const _Group(title: '其他', tiles: [
                   _Tile(icon: '📄', label: '合同附件', note: '图片 / PDF 存档'),
