@@ -111,7 +111,8 @@ bill_splits 分摊结果（快照，规则变更不影响历史）
   id PK · bill_id FK · roommate_id FK · kind (water/electricity) · amount_cents
 
 attachments 合同附件
-  id PK · contract_id FK · file_path(沙盒) · mime_type (image/* | application/pdf) · created_at
+  id PK · contract_id FK · file_path(沙盒) · mime_type (魔数判定：image/* | application/pdf | application/zip | application/octet-stream) · created_at
+  MIME 判定见 domain/attachment.dart::attachmentMimeFromBytes（读取前 16 字节）；扩展名仅在纯文本兜底。
 
 app_settings KV 设置（通知开关/时间/提前天数组合等）
   key PK · value
@@ -131,7 +132,7 @@ app_settings KV 设置（通知开关/时间/提前天数组合等）
 8. **分摊**：合同 `rent_mode=solo`（整租）时跳过分摊计算，账单全额计入个人支出；`shared` 时水/电各自独立按 mode 计算；`ratio` 模式校验合计 = 100%；`fixed` 模式校验合计 ≤ 当期该项费用，余量默认归属用户本人；结果快照进 `bill_splits`。分摊只影响「我的应付」，不改账单总额。**室友名单初始为空，由用户手动添加**；无室友时不产生分摊明细。
 9. **支付凭证**：标记已交时可附加转账/打款截图（可选），存 `payment_proofs`（本机 Documents/proofs/ + iCloud 备份）；账单详情可预览/补传/更换；仅存档备查，不做 OCR 识别。
 10. **通知排程**：每账单最多 5 条（提前 1/3/7 天 + 当天 + 逾期每日上限 30 天，iOS pending 64 条上限内）。深链 payload = `/bills/:id`。
-11. **租期/交租日调整**：改结束日期（续租/缩短）→ 重算未来 `upcoming` 账期与提醒（已付费历史不动）；改 `due_day` → 自下一账期生效（写 history 快照，本期及以前账期不变）。
+11. **租期/交租日调整**：改结束日期（续租/缩短）→ 重算未来 `upcoming` 账期与提醒（已付费历史不动）；改 `due_day` → 自下一账期生效（写 history 快照，本期及以前账期不变）。生效日规则收敛到纯函数 `domain/payment_day.dart::nextEffectiveDate`：有账期取期末次日 00:00（剥离期末 23:59:59），无账期取「明天 00:00」，UI 与 Repository 共用同一口径。
 12. **历史导入**：CSV 每行先校验（月份格式/金额/状态枚举），映射到 `bills` 插入；同合同同月份已存在账单的行跳过并计数上报；手动补录走同一入口，水电「用量或金额」二选一，金额直接写入、用量按当期单价折算。**实现差异（M7）**：① 导入写入的历史期次 `generated=true`，账单状态按 CSV「状态」列映射（已交/待交/逾期）；② `bills` 表未加 `imported` 列——提醒不重复的原因是「已交账单天然不进提醒计划」且历史期次交租日在过去（`upcomingBills` 只取未来 60 天），待交/逾期的历史补录会计入提醒（设计取舍：用户补录待交历史账单仍应被催收）；③ 导入命中既有期次时 upsert 该期账单，未命中时新建当月 1 日~月末的历史期次。**M8 补充**：CSV 可带「水表读数/电表读数」列——同事务写入 meter_events（抄表日 = 导入月月末、previousReading 按「早于本月的最近一条读数」推导读数链、无历史则 0、备注「历史导入」）；水电趋势折线按读数链聚合（无基线首期 usage=null 不画点不虚增），单价取「effectiveFrom <= 抄表日」最近一条（无则回退价格史最早一条）；柱状图（月度支出构成）口径 = bills 实际金额列。**M9 补充**：导入只有读数列（无金额列）时，有基线月份自动按（本期读数 − 上期读数）× 当期单价回填 `bills.waterCents/elecCents` 并把差额计入 `totalCents`（CSV 金额列优先）；首期无基线（previousReading=0 且无换表底数）不回填不虚增（账单水电 0、折线不画点）。
 13. **未计费预估**：`upcoming` 账单无金额时，首页/账单列表显示预估：`monthly_rent + Σ(active 固定项) + 近 3 期水电均值`（无历史水电则该项显示「—」，预估退化为固定部分）；统一标注「预估 · 未计费」；预估仅展示、不写入 `bills`、不参与统计与提醒金额。
 14. **固定项生效口径**：`fixed_fees.active` 与 `monthly_amount` 的每次变更写快照；账单计费取「账期起点日 ≤ 生效日」的最新快照——启用/停用/改金额均自下一账期生效，历史账单不回溯；未启用固定项在账单明细显示「未启用」占位行（不计费）。
@@ -248,7 +249,8 @@ app_settings KV 设置（通知开关/时间/提前天数组合等）
 - **业务规则补齐**：`changePaymentDay` 写历史快照并校验 1~28/31；`adjustTerm`（续租/缩短）重算未来账期；`setRentMode`（整租/合租）；`upsertSplitRule`（perHead/ratio/fixed，ratio 合计校验）；附件 CRUD；`updateDeposit` 缴纳日期；`reminder_config`（提前档位 0~10 自定义、当天开关、逾期每日）；`ShareOptions`（月账单分享可隐藏合同标题/备注/调整，供室友版）。
 - **导出/恢复**：`exportBackup` 补导出 `payment_day_history`，恢复覆盖 13 表；`schemaVersion` 升 3。`buildMonthlyBillText` 修复无备注时输出 `📝 null` 的真实 bug（新测试暴露，先写失败测试再修）。
 - **验证**：`flutter --no-version-check test --no-pub` → **164 项全通过**；`flutter --no-version-check analyze --no-pub` → 0 error（11 条 info 为 lint 建议：use_build_context_synchronously / prefer_const / deprecated surfaceVariant / unused _modeLabel，不阻塞）。新增测试文件 `split_engine_test.dart`、`settings_repository_test.dart`，并为上述全部新功能补测试，遵循「新功能必带测试」铁律。
-- **已知不足**：① 无真机逐页截图回归（ACL 设备 `adb input tap` 点内容区无效，界面靠 widget 测试钉住）；② 提醒通知配置仅在 App 内生效，未做 iOS 真机通知排程验证；③ 合同附件 mime 为扩展名映射（非文件头探测）；④ `changePaymentDay` 无账期时 fallback 生效日 = 明天。
+- **已知不足**：① 无真机逐页截图回归（ACL 设备 `adb input tap` 点内容区无效，界面靠 widget 测试钉住）；② 提醒通知配置仅在 App 内生效，未做 iOS 真机通知排程验证。
+- **以下两项已于 M11 修复**：③ 合同附件 mime 已改为文件头魔数探测（见规则/数据模型处）；④ 交租日无账期 fallback 收敛到 `nextEffectiveDate`（明天 00:00），不再是携带时分秒的 now+1天。
 
 ## 13. Git 分支模型（2026-12-07 梳理定案）
 
@@ -258,3 +260,10 @@ app_settings KV 设置（通知开关/时间/提前天数组合等）
 - **本次动作**：① 从 main 切出 `develop` 并推送 `origin/develop`；② `feature/prototype-full-align` squash 合回 `develop`（提交 4901116），本轮 feature 分支保留至里程碑合并后再删；③ 删除已合进 main 的 3 个旧分支 `feature/ui-prototype-align`、`fix/m2-input-focus-meter-baseline`、`fix/m3-save-button-clipped`（远端本就不存在，无需 force push）。
 - **命名约定**：新分支带 issue 号（如 `feature/123-账单筛选`）；提交遵循 Conventional Commits（type 限 feat/fix/docs/style/refactor/perf/test/build/ci/chore/revert，中文描述），一个提交一件事；禁止向共享分支 force push。
 - **遗留**：`origin/main` 仍停在 b7f0827（含全部历史合并点），下次里程碑把 `develop` 用 `--no-ff` 合入 `main` 并打 tag，历史合并点保留不动。
+
+## 14. M11 已知不足修复（2026-12-07，分支 fix/交租日生效日与附件mime探测）
+
+- **交租日生效日口径**：新增 `domain/payment_day.dart::nextEffectiveDate`（纯 Dart，可单测），UI `_resolveEffectiveFrom` 与 `ContractRepository.nextPeriodStart` 共用；有账期取期末次日 00:00、无账期取明天 00:00，剥离 `periodEnd` 自带的 23:59:59；FEATURES.md F-01c 验收标准补明确。
+- **附件 MIME 文件头探测**：`domain/attachment.dart` 新增 `attachmentMimeFromBytes(List<int> head, {String? extension})`；UI `_add()` 改为读取文件前 16 字节判定（只读首个分块，不整file载入）；魔数覆盖 PDF/JPEG/PNG/GIF/WebP/BMP/ZIP(docx,xlsx)/OLE2(doc,xls)，扩展名仅在纯文本（全字节可打印）时兜底；EXE 改名 PDF 会被识别为 octet-stream 而非误导预览。
+- **测试**：新增 `payment_day_test.dart`（4 项）、`attachment_test.dart` 扩展 5 项、`contract_repository_test.dart` 补 2 项（有/无账期 fallback）；全量 `flutter --no-version-check test --no-pub` → **190 项全通过**；`flutter analyze` → 0 error（10 条既有 info 不阻塞）。
+- **文档**：DESIGN.md 规则 11/attachments 表/本节、FEATURES.md F-01c/F-05 同步。
