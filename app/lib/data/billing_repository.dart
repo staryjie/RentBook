@@ -6,7 +6,7 @@
 /// 约定：
 /// * 金额整型「分」；水电费 = 用量 × 单价，四舍五入到分
 /// * 调价不回溯：按账期起点日匹配 price_history（billing_engine.matchPrice）
-/// * 非整月折算：账期天数 < 30 时房租 × 天数 ÷ 30（分母固定 30）
+/// * 非整月折算：由账期 isPartial 标记决定（按 periodMode 生成），房租/固定项 × 天数 ÷ 30
 /// * 补录/修正抄表 → 重算当期账单（update，不重复计费）
 library;
 
@@ -92,6 +92,7 @@ class BillingRepository {
       startDate: contract.startDate,
       endDate: contract.endDate,
       paymentDay: contract.paymentDay,
+      periodMode: contract.periodMode,
       today: dayStart(DateTime.now()),
       lookAheadDays: lookAheadDays,
     );
@@ -109,7 +110,8 @@ class BillingRepository {
             periodStart: pr.periodStart,
             periodEnd: pr.periodEnd,
             dueDate: pr.dueDate,
-            isPartial: Value(pr.days < 30), // F-15：非整月标志（首期/衔接期）
+            // F-15：非整月标志（由口径决定：anniversary 仅截断末期 / calendar 首期+截断末期）
+            isPartial: Value(pr.isPartial),
           ));
       created++;
     }
@@ -137,7 +139,7 @@ class BillingRepository {
 
   /// 为账期生成账单（幂等：已有则重算更新），返回账单 id
   ///
-  /// * 房租：按账期起点日匹配价格；账期天数 < 30 按天数折算
+  /// * 房租：按账期起点日匹配价格；isPartial 的账期按天数折算
   /// * 水电：取 readingDate ∈ [periodStart, periodEnd] 的最近一条抄表，无则 0
   /// * 固定项：effectiveFrom <= periodStart 且 active 的合计
   Future<int> generateBill(int periodId) async {
@@ -169,9 +171,13 @@ class BillingRepository {
       ),
     );
 
-    // 2. 房租（非整月折算，分母固定 30）
+    // 2. 房租（按口径标记折算，分母固定 30；整月即使 28/29 天也不折算）
     final days = period.periodEnd.difference(period.periodStart).inDays + 1;
-    final rentCents = prorateRentCents(monthlyRentCents: price.rentCents, days: days);
+    final rentCents = proratePeriodCents(
+      monthlyRentCents: price.rentCents,
+      days: days,
+      isPartial: period.isPartial,
+    );
 
     // 3. 水电（账期内最近一条抄表）；单价「元」→「分」乘 100 保留精度
     final water = await _meterInPeriod(period.contractId, MeterKind.water,
@@ -197,7 +203,15 @@ class BillingRepository {
         .get();
     final fixedCents = fees
         .where((f) => !dayStart(f.effectiveFrom).isAfter(dayStart(period.periodStart)))
-        .fold(0, (sum, f) => sum + prorateRentCents(monthlyRentCents: f.amountCents, days: days));
+        .fold(
+          0,
+          (sum, f) => sum +
+              proratePeriodCents(
+                monthlyRentCents: f.amountCents,
+                days: days,
+                isPartial: period.isPartial,
+              ),
+        );
 
     final total = rentCents + waterCents + elecCents + fixedCents; // adjust 由调整接口维护
 

@@ -3,6 +3,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rentbook/data/app_database.dart';
 import 'package:rentbook/data/billing_repository.dart';
+import 'package:rentbook/domain/period_mode.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -22,6 +23,7 @@ void main() {
     DateTime? start,
     int paymentDay = 15,
     int rentCents = 260000,
+    PeriodMode periodMode = PeriodMode.anniversary,
   }) async {
     final s = start ?? DateTime(2026, 11, 14);
     final id = await db.createContract(ContractsCompanion.insert(
@@ -30,6 +32,7 @@ void main() {
       startDate: s,
       endDate: DateTime(s.year + 1, s.month, s.day),
       paymentDay: Value(paymentDay),
+      periodMode: Value(periodMode),
       depositCents: const Value(200000),
       status: ContractDbStatus.active,
     ));
@@ -67,14 +70,17 @@ void main() {
     expect(bill.status, BillDbStatus.pending);
   });
 
-  test('generateBill：非整月折算（首期 11-14~11-15 = 2 天）', () async {
-    final id = await seedContract(start: DateTime(2026, 11, 14));
+  test('generateBill：自然月口径首期按天折算（11-14~11-30 = 17 天）', () async {
+    final id = await seedContract(
+      start: DateTime(2026, 11, 14),
+      periodMode: PeriodMode.calendar,
+    );
     await repo.ensurePeriods(id, lookAheadDays: 0);
     final all = await (db.select(db.billingPeriods)
           ..where((t) => t.contractId.equals(id))
           ..orderBy([(t) => OrderingTerm.asc(t.periodStart)]))
         .get();
-    final first = all.first; // 11-14 ~ 11-15
+    final first = all.first; // 11-14 ~ 11-30
     expect(first.periodStart.day, 14);
     expect(first.dueDate.day, 15);
 
@@ -82,7 +88,7 @@ void main() {
     final bill = await (db.select(db.bills)
           ..where((t) => t.periodId.equals(first.id)))
         .getSingle();
-    expect(bill.rentCents, 17333); // 2600 × 2 ÷ 30
+    expect(bill.rentCents, 147333); // 2600 × 17 ÷ 30
   });
 
   test('抄表后重算：水电费进入账单', () async {
@@ -570,28 +576,31 @@ void main() {
   });
 
   group('原型对齐：F-15 折算 / F-16 实付 / F-10-F-11 估读', () {
-    test('F-15 非整月账期：固定项按天折算，账期标 isPartial', () async {
-      final id = await seedContract(); // 11-14 起：首期 11-14~11-15 仅 2 天
+    test('F-15 非整月账期：自然月口径首期固定项按天折算，账期标 isPartial', () async {
+      final id = await seedContract(periodMode: PeriodMode.calendar); // 11-14~11-30 = 17 天
       await db.into(db.fixedFees).insert(FixedFeesCompanion.insert(
             contractId: id,
             name: '清洁费',
             amountCents: 3000,
             effectiveFrom: DateTime(2026, 11, 14),
           ));
-      await repo.ensurePeriods(id, lookAheadDays: 0);
+      // calendar 整月账期交租日在下月 15 号，窗口需覆盖到 2027-01-15
+      await repo.ensurePeriods(id, lookAheadDays: 60);
       final periods = await (db.select(db.billingPeriods)
             ..where((t) => t.contractId.equals(id))
             ..orderBy([(t) => OrderingTerm.asc(t.periodStart)]))
           .get();
       final first = periods.first;
-      expect(first.isPartial, isTrue, reason: '首期 2 天应标非整月');
+      expect(first.isPartial, isTrue, reason: '自然月口径月中起租首期应标非整月');
+      expect(periods.length, greaterThanOrEqualTo(2),
+          reason: '首期与整月账期交租日不同，不应被按 dueDate 判重漏掉');
 
       final firstBillId = await repo.generateBill(first.id);
       final firstBill = await (db.select(db.bills)
             ..where((t) => t.id.equals(firstBillId)))
           .getSingle();
-      expect(firstBill.rentCents, 17333); // 2600 × 2 ÷ 30
-      expect(firstBill.fixedCents, 200); // 30 元 × 2 ÷ 30，整额 3000 是错的
+      expect(firstBill.rentCents, 147333); // 2600 × 17 ÷ 30
+      expect(firstBill.fixedCents, 1700); // 30 元 × 17 ÷ 30，整额 3000 是错的
 
       final whole = periods.firstWhere((p) => !p.isPartial);
       final wholeId = await repo.generateBill(whole.id);

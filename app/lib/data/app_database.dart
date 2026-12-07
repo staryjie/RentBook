@@ -15,6 +15,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import '../domain/contract.dart' as domain;
+import '../domain/period_mode.dart' show PeriodMode;
 
 part 'app_database.g.dart';
 
@@ -29,6 +30,10 @@ class Contracts extends Table {
   DateTimeColumn get endDate => dateTime()(); // 租期结束
   // 交租日 1~28；月末特殊值 31 表示当月最后一天（下期生效版本化见 payment_day_history）
   IntColumn get paymentDay => integer().withDefault(const Constant(15))();
+  // 账期口径：anniversary=起租日推算（交租日=起租日前一天）/ calendar=自然月折算
+  // 存量合同默认 anniversary；仅影响新账期，已有账单不重算
+  TextColumn get periodMode => textEnum<PeriodMode>()
+      .withDefault(const Constant('anniversary'))();
   // 租房方式：shared=合租（有室友分摊）/ whole=整租（无分摊）
   TextColumn get rentMode =>
       textEnum<RentMode>().withDefault(const Constant('shared'))();
@@ -223,7 +228,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(super.e);
 
   @override
-  int get schemaVersion => 4;
+  int get schemaVersion => 5;
 
   // ============ 合同 CRUD ============
   //
@@ -276,6 +281,7 @@ class AppDatabase extends _$AppDatabase {
         startDate: row.startDate,
         endDate: row.endDate,
         paymentDay: row.paymentDay,
+        periodMode: row.periodMode,
         rentMode: row.rentMode,
         depositPaidDate: row.depositPaidDate,
         depositCents: row.depositCents,
@@ -308,6 +314,10 @@ class AppDatabase extends _$AppDatabase {
             await m.addColumn(meterEvents, meterEvents.isEstimate);
             await m.addColumn(billingPeriods, billingPeriods.isPartial);
             await m.addColumn(bills, bills.paidAmountCents);
+          }
+          // v4 → v5：账期口径（存量合同沿用默认 anniversary，历史账单不动）
+          if (from < 5) {
+            await m.addColumn(contracts, contracts.periodMode);
           }
         },
       );

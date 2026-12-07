@@ -11,6 +11,7 @@ import 'package:drift/drift.dart' show Value;
 
 import '../../core/money.dart';
 import '../../data/app_database.dart';
+import '../../domain/period_mode.dart';
 import '../../providers/providers.dart';
 import 'payment_day_picker.dart';
 
@@ -38,6 +39,7 @@ class _ContractEditPageState extends ConsumerState<ContractEditPage> {
   DateTime _endDate = DateTime.now().add(const Duration(days: 365));
   int _paymentDay = 15;
   int _originalPaymentDay = 15;
+  PeriodMode _periodMode = PeriodMode.anniversary;
   int _step = 0;
   List<FixedFee> _fees = const [];
   bool _feesLoading = false;
@@ -71,6 +73,7 @@ class _ContractEditPageState extends ConsumerState<ContractEditPage> {
       _endDate = c.endDate;
       _paymentDay = c.paymentDay;
       _originalPaymentDay = c.paymentDay;
+      _periodMode = c.periodMode;
       if (price != null) {
         _water.text = price.waterUnitPrice.toString();
         _elec.text = price.elecUnitPrice.toString();
@@ -143,6 +146,7 @@ class _ContractEditPageState extends ConsumerState<ContractEditPage> {
                 startDate: _startDate,
                 endDate: _endDate,
                 paymentDay: _paymentDay,
+                periodMode: _periodMode,
                 depositCents: depositCents,
                 waterUnitPrice: waterPrice,
                 elecUnitPrice: elecPrice,
@@ -347,6 +351,8 @@ class _ContractEditPageState extends ConsumerState<ContractEditPage> {
               ),
             ]),
             const SizedBox(height: 12),
+            _periodModeField(),
+            const SizedBox(height: 12),
             _PaymentDayPicker(
               value: _paymentDay,
               onChanged: (d) => setState(() => _paymentDay = d),
@@ -356,6 +362,46 @@ class _ContractEditPageState extends ConsumerState<ContractEditPage> {
       );
 
   // ============ ② 价格 ============
+
+  /// 账期口径：新建可选；编辑态只读展示，避免切换口径造成已生成账期/账单口径不一致
+  Widget _periodModeField() {
+    if (widget.contractId != null) {
+      return InputDecorator(
+        decoration: const InputDecoration(
+          labelText: '账期口径',
+          helperText: '编辑合同不修改口径，历史账期与账单保持原口径',
+        ),
+        child: Text(_periodMode.label),
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text('账期口径',
+            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+        const SizedBox(height: 8),
+        SegmentedButton<PeriodMode>(
+          segments: const [
+            ButtonSegment(
+              value: PeriodMode.anniversary,
+              label: Text('起租日推算'),
+            ),
+            ButtonSegment(
+              value: PeriodMode.calendar,
+              label: Text('自然月折算'),
+            ),
+          ],
+          selected: {_periodMode},
+          onSelectionChanged: (selection) {
+            setState(() => _periodMode = selection.first);
+          },
+        ),
+        const SizedBox(height: 6),
+        Text(_periodMode.hint,
+            style: const TextStyle(fontSize: 12, color: Color(0xFF8E8E93))),
+      ],
+    );
+  }
 
   Widget _priceStep() => Form(
         key: _priceFormKey,

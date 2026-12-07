@@ -58,6 +58,15 @@ class $ContractsTable extends Contracts
       type: DriftSqlType.int,
       requiredDuringInsert: false,
       defaultValue: const Constant(15));
+  static const VerificationMeta _periodModeMeta =
+      const VerificationMeta('periodMode');
+  @override
+  late final GeneratedColumnWithTypeConverter<PeriodMode, String> periodMode =
+      GeneratedColumn<String>('period_mode', aliasedName, false,
+              type: DriftSqlType.string,
+              requiredDuringInsert: false,
+              defaultValue: const Constant('anniversary'))
+          .withConverter<PeriodMode>($ContractsTable.$converterperiodMode);
   static const VerificationMeta _rentModeMeta =
       const VerificationMeta('rentMode');
   @override
@@ -132,6 +141,7 @@ class $ContractsTable extends Contracts
         startDate,
         endDate,
         paymentDay,
+        periodMode,
         rentMode,
         depositCents,
         depositPaidDate,
@@ -191,6 +201,7 @@ class $ContractsTable extends Contracts
           paymentDay.isAcceptableOrUnknown(
               data['payment_day']!, _paymentDayMeta));
     }
+    context.handle(_periodModeMeta, const VerificationResult.success());
     context.handle(_rentModeMeta, const VerificationResult.success());
     if (data.containsKey('deposit_cents')) {
       context.handle(
@@ -249,6 +260,9 @@ class $ContractsTable extends Contracts
           .read(DriftSqlType.dateTime, data['${effectivePrefix}end_date'])!,
       paymentDay: attachedDatabase.typeMapping
           .read(DriftSqlType.int, data['${effectivePrefix}payment_day'])!,
+      periodMode: $ContractsTable.$converterperiodMode.fromSql(attachedDatabase
+          .typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}period_mode'])!),
       rentMode: $ContractsTable.$converterrentMode.fromSql(attachedDatabase
           .typeMapping
           .read(DriftSqlType.string, data['${effectivePrefix}rent_mode'])!),
@@ -278,6 +292,8 @@ class $ContractsTable extends Contracts
     return $ContractsTable(attachedDatabase, alias);
   }
 
+  static JsonTypeConverter2<PeriodMode, String, String> $converterperiodMode =
+      const EnumNameConverter<PeriodMode>(PeriodMode.values);
   static JsonTypeConverter2<RentMode, String, String> $converterrentMode =
       const EnumNameConverter<RentMode>(RentMode.values);
   static JsonTypeConverter2<DepositStatus, String, String>
@@ -295,6 +311,7 @@ class ContractRow extends DataClass implements Insertable<ContractRow> {
   final DateTime startDate;
   final DateTime endDate;
   final int paymentDay;
+  final PeriodMode periodMode;
   final RentMode rentMode;
   final int depositCents;
   final DateTime? depositPaidDate;
@@ -312,6 +329,7 @@ class ContractRow extends DataClass implements Insertable<ContractRow> {
       required this.startDate,
       required this.endDate,
       required this.paymentDay,
+      required this.periodMode,
       required this.rentMode,
       required this.depositCents,
       this.depositPaidDate,
@@ -333,6 +351,10 @@ class ContractRow extends DataClass implements Insertable<ContractRow> {
     map['start_date'] = Variable<DateTime>(startDate);
     map['end_date'] = Variable<DateTime>(endDate);
     map['payment_day'] = Variable<int>(paymentDay);
+    {
+      map['period_mode'] = Variable<String>(
+          $ContractsTable.$converterperiodMode.toSql(periodMode));
+    }
     {
       map['rent_mode'] =
           Variable<String>($ContractsTable.$converterrentMode.toSql(rentMode));
@@ -373,6 +395,7 @@ class ContractRow extends DataClass implements Insertable<ContractRow> {
       startDate: Value(startDate),
       endDate: Value(endDate),
       paymentDay: Value(paymentDay),
+      periodMode: Value(periodMode),
       rentMode: Value(rentMode),
       depositCents: Value(depositCents),
       depositPaidDate: depositPaidDate == null && nullToAbsent
@@ -402,6 +425,8 @@ class ContractRow extends DataClass implements Insertable<ContractRow> {
       startDate: serializer.fromJson<DateTime>(json['startDate']),
       endDate: serializer.fromJson<DateTime>(json['endDate']),
       paymentDay: serializer.fromJson<int>(json['paymentDay']),
+      periodMode: $ContractsTable.$converterperiodMode
+          .fromJson(serializer.fromJson<String>(json['periodMode'])),
       rentMode: $ContractsTable.$converterrentMode
           .fromJson(serializer.fromJson<String>(json['rentMode'])),
       depositCents: serializer.fromJson<int>(json['depositCents']),
@@ -428,6 +453,8 @@ class ContractRow extends DataClass implements Insertable<ContractRow> {
       'startDate': serializer.toJson<DateTime>(startDate),
       'endDate': serializer.toJson<DateTime>(endDate),
       'paymentDay': serializer.toJson<int>(paymentDay),
+      'periodMode': serializer.toJson<String>(
+          $ContractsTable.$converterperiodMode.toJson(periodMode)),
       'rentMode': serializer
           .toJson<String>($ContractsTable.$converterrentMode.toJson(rentMode)),
       'depositCents': serializer.toJson<int>(depositCents),
@@ -451,6 +478,7 @@ class ContractRow extends DataClass implements Insertable<ContractRow> {
           DateTime? startDate,
           DateTime? endDate,
           int? paymentDay,
+          PeriodMode? periodMode,
           RentMode? rentMode,
           int? depositCents,
           Value<DateTime?> depositPaidDate = const Value.absent(),
@@ -468,6 +496,7 @@ class ContractRow extends DataClass implements Insertable<ContractRow> {
         startDate: startDate ?? this.startDate,
         endDate: endDate ?? this.endDate,
         paymentDay: paymentDay ?? this.paymentDay,
+        periodMode: periodMode ?? this.periodMode,
         rentMode: rentMode ?? this.rentMode,
         depositCents: depositCents ?? this.depositCents,
         depositPaidDate: depositPaidDate.present
@@ -494,6 +523,8 @@ class ContractRow extends DataClass implements Insertable<ContractRow> {
       endDate: data.endDate.present ? data.endDate.value : this.endDate,
       paymentDay:
           data.paymentDay.present ? data.paymentDay.value : this.paymentDay,
+      periodMode:
+          data.periodMode.present ? data.periodMode.value : this.periodMode,
       rentMode: data.rentMode.present ? data.rentMode.value : this.rentMode,
       depositCents: data.depositCents.present
           ? data.depositCents.value
@@ -525,6 +556,7 @@ class ContractRow extends DataClass implements Insertable<ContractRow> {
           ..write('startDate: $startDate, ')
           ..write('endDate: $endDate, ')
           ..write('paymentDay: $paymentDay, ')
+          ..write('periodMode: $periodMode, ')
           ..write('rentMode: $rentMode, ')
           ..write('depositCents: $depositCents, ')
           ..write('depositPaidDate: $depositPaidDate, ')
@@ -547,6 +579,7 @@ class ContractRow extends DataClass implements Insertable<ContractRow> {
       startDate,
       endDate,
       paymentDay,
+      periodMode,
       rentMode,
       depositCents,
       depositPaidDate,
@@ -567,6 +600,7 @@ class ContractRow extends DataClass implements Insertable<ContractRow> {
           other.startDate == this.startDate &&
           other.endDate == this.endDate &&
           other.paymentDay == this.paymentDay &&
+          other.periodMode == this.periodMode &&
           other.rentMode == this.rentMode &&
           other.depositCents == this.depositCents &&
           other.depositPaidDate == this.depositPaidDate &&
@@ -586,6 +620,7 @@ class ContractsCompanion extends UpdateCompanion<ContractRow> {
   final Value<DateTime> startDate;
   final Value<DateTime> endDate;
   final Value<int> paymentDay;
+  final Value<PeriodMode> periodMode;
   final Value<RentMode> rentMode;
   final Value<int> depositCents;
   final Value<DateTime?> depositPaidDate;
@@ -603,6 +638,7 @@ class ContractsCompanion extends UpdateCompanion<ContractRow> {
     this.startDate = const Value.absent(),
     this.endDate = const Value.absent(),
     this.paymentDay = const Value.absent(),
+    this.periodMode = const Value.absent(),
     this.rentMode = const Value.absent(),
     this.depositCents = const Value.absent(),
     this.depositPaidDate = const Value.absent(),
@@ -621,6 +657,7 @@ class ContractsCompanion extends UpdateCompanion<ContractRow> {
     required DateTime startDate,
     required DateTime endDate,
     this.paymentDay = const Value.absent(),
+    this.periodMode = const Value.absent(),
     this.rentMode = const Value.absent(),
     this.depositCents = const Value.absent(),
     this.depositPaidDate = const Value.absent(),
@@ -643,6 +680,7 @@ class ContractsCompanion extends UpdateCompanion<ContractRow> {
     Expression<DateTime>? startDate,
     Expression<DateTime>? endDate,
     Expression<int>? paymentDay,
+    Expression<String>? periodMode,
     Expression<String>? rentMode,
     Expression<int>? depositCents,
     Expression<DateTime>? depositPaidDate,
@@ -661,6 +699,7 @@ class ContractsCompanion extends UpdateCompanion<ContractRow> {
       if (startDate != null) 'start_date': startDate,
       if (endDate != null) 'end_date': endDate,
       if (paymentDay != null) 'payment_day': paymentDay,
+      if (periodMode != null) 'period_mode': periodMode,
       if (rentMode != null) 'rent_mode': rentMode,
       if (depositCents != null) 'deposit_cents': depositCents,
       if (depositPaidDate != null) 'deposit_paid_date': depositPaidDate,
@@ -682,6 +721,7 @@ class ContractsCompanion extends UpdateCompanion<ContractRow> {
       Value<DateTime>? startDate,
       Value<DateTime>? endDate,
       Value<int>? paymentDay,
+      Value<PeriodMode>? periodMode,
       Value<RentMode>? rentMode,
       Value<int>? depositCents,
       Value<DateTime?>? depositPaidDate,
@@ -699,6 +739,7 @@ class ContractsCompanion extends UpdateCompanion<ContractRow> {
       startDate: startDate ?? this.startDate,
       endDate: endDate ?? this.endDate,
       paymentDay: paymentDay ?? this.paymentDay,
+      periodMode: periodMode ?? this.periodMode,
       rentMode: rentMode ?? this.rentMode,
       depositCents: depositCents ?? this.depositCents,
       depositPaidDate: depositPaidDate ?? this.depositPaidDate,
@@ -734,6 +775,10 @@ class ContractsCompanion extends UpdateCompanion<ContractRow> {
     }
     if (paymentDay.present) {
       map['payment_day'] = Variable<int>(paymentDay.value);
+    }
+    if (periodMode.present) {
+      map['period_mode'] = Variable<String>(
+          $ContractsTable.$converterperiodMode.toSql(periodMode.value));
     }
     if (rentMode.present) {
       map['rent_mode'] = Variable<String>(
@@ -778,6 +823,7 @@ class ContractsCompanion extends UpdateCompanion<ContractRow> {
           ..write('startDate: $startDate, ')
           ..write('endDate: $endDate, ')
           ..write('paymentDay: $paymentDay, ')
+          ..write('periodMode: $periodMode, ')
           ..write('rentMode: $rentMode, ')
           ..write('depositCents: $depositCents, ')
           ..write('depositPaidDate: $depositPaidDate, ')
@@ -5632,6 +5678,7 @@ typedef $$ContractsTableCreateCompanionBuilder = ContractsCompanion Function({
   required DateTime startDate,
   required DateTime endDate,
   Value<int> paymentDay,
+  Value<PeriodMode> periodMode,
   Value<RentMode> rentMode,
   Value<int> depositCents,
   Value<DateTime?> depositPaidDate,
@@ -5650,6 +5697,7 @@ typedef $$ContractsTableUpdateCompanionBuilder = ContractsCompanion Function({
   Value<DateTime> startDate,
   Value<DateTime> endDate,
   Value<int> paymentDay,
+  Value<PeriodMode> periodMode,
   Value<RentMode> rentMode,
   Value<int> depositCents,
   Value<DateTime?> depositPaidDate,
@@ -5834,6 +5882,11 @@ class $$ContractsTableFilterComposer
 
   ColumnFilters<int> get paymentDay => $composableBuilder(
       column: $table.paymentDay, builder: (column) => ColumnFilters(column));
+
+  ColumnWithTypeConverterFilters<PeriodMode, PeriodMode, String>
+      get periodMode => $composableBuilder(
+          column: $table.periodMode,
+          builder: (column) => ColumnWithTypeConverterFilters(column));
 
   ColumnWithTypeConverterFilters<RentMode, RentMode, String> get rentMode =>
       $composableBuilder(
@@ -6091,6 +6144,9 @@ class $$ContractsTableOrderingComposer
   ColumnOrderings<int> get paymentDay => $composableBuilder(
       column: $table.paymentDay, builder: (column) => ColumnOrderings(column));
 
+  ColumnOrderings<String> get periodMode => $composableBuilder(
+      column: $table.periodMode, builder: (column) => ColumnOrderings(column));
+
   ColumnOrderings<String> get rentMode => $composableBuilder(
       column: $table.rentMode, builder: (column) => ColumnOrderings(column));
 
@@ -6152,6 +6208,10 @@ class $$ContractsTableAnnotationComposer
 
   GeneratedColumn<int> get paymentDay => $composableBuilder(
       column: $table.paymentDay, builder: (column) => column);
+
+  GeneratedColumnWithTypeConverter<PeriodMode, String> get periodMode =>
+      $composableBuilder(
+          column: $table.periodMode, builder: (column) => column);
 
   GeneratedColumnWithTypeConverter<RentMode, String> get rentMode =>
       $composableBuilder(column: $table.rentMode, builder: (column) => column);
@@ -6411,6 +6471,7 @@ class $$ContractsTableTableManager extends RootTableManager<
             Value<DateTime> startDate = const Value.absent(),
             Value<DateTime> endDate = const Value.absent(),
             Value<int> paymentDay = const Value.absent(),
+            Value<PeriodMode> periodMode = const Value.absent(),
             Value<RentMode> rentMode = const Value.absent(),
             Value<int> depositCents = const Value.absent(),
             Value<DateTime?> depositPaidDate = const Value.absent(),
@@ -6429,6 +6490,7 @@ class $$ContractsTableTableManager extends RootTableManager<
             startDate: startDate,
             endDate: endDate,
             paymentDay: paymentDay,
+            periodMode: periodMode,
             rentMode: rentMode,
             depositCents: depositCents,
             depositPaidDate: depositPaidDate,
@@ -6447,6 +6509,7 @@ class $$ContractsTableTableManager extends RootTableManager<
             required DateTime startDate,
             required DateTime endDate,
             Value<int> paymentDay = const Value.absent(),
+            Value<PeriodMode> periodMode = const Value.absent(),
             Value<RentMode> rentMode = const Value.absent(),
             Value<int> depositCents = const Value.absent(),
             Value<DateTime?> depositPaidDate = const Value.absent(),
@@ -6465,6 +6528,7 @@ class $$ContractsTableTableManager extends RootTableManager<
             startDate: startDate,
             endDate: endDate,
             paymentDay: paymentDay,
+            periodMode: periodMode,
             rentMode: rentMode,
             depositCents: depositCents,
             depositPaidDate: depositPaidDate,

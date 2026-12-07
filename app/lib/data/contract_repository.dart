@@ -12,6 +12,7 @@ library;
 import 'package:drift/drift.dart';
 
 import '../domain/contract.dart' as domain;
+import '../domain/period_mode.dart';
 import '../domain/payment_day.dart' show nextEffectiveDate;
 import 'app_database.dart';
 import 'billing_repository.dart';
@@ -48,6 +49,7 @@ class ContractRepository {
     required DateTime endDate,
     String? address,
     int paymentDay = 15,
+    PeriodMode periodMode = PeriodMode.anniversary,
     RentMode rentMode = RentMode.shared,
     int depositCents = 0,
     double waterUnitPrice = 5.5,
@@ -72,6 +74,7 @@ class ContractRepository {
         startDate: startDate,
         endDate: endDate,
         paymentDay: Value(paymentDay),
+        periodMode: Value(periodMode),
         rentMode: Value(rentMode),
         depositCents: Value(depositCents),
         status: ContractDbStatus.active,

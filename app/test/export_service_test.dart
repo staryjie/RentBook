@@ -12,6 +12,7 @@ import 'package:rentbook/data/app_database.dart';
 import 'package:rentbook/data/billing_repository.dart';
 import 'package:rentbook/data/export_service.dart';
 import 'package:rentbook/domain/export_builder.dart';
+import 'package:rentbook/domain/period_mode.dart';
 
 void main() {
   late AppDatabase db;
@@ -32,6 +33,8 @@ void main() {
       startDate: DateTime(2026, 1, 15),
       endDate: DateTime(2026, 12, 15),
       status: ContractDbStatus.active,
+      // 备份往返用例沿用旧「短首期」口径：自然月折算下首期 1.15~1.31 共 17 天
+      periodMode: const Value(PeriodMode.calendar),
     ));
     await db.into(db.priceHistory).insert(PriceHistoryCompanion.insert(
           contractId: contractId,
@@ -274,9 +277,9 @@ void main() {
       final bills = await db.select(db.bills).get();
       expect(bills.length, 1);
       expect(bills.single.adjustCents, -12350);
-      // 首期账期：paymentDay=15 与 startDate(01-15) 同日 → 折算 1 天租金 8667
-      expect(bills.single.rentCents, 8667);
-      expect(bills.single.totalCents, 8667 - 12350);
+      // calendar 口径首期 1.15~1.31 共 17 天 → 折算 260000 × 17 / 30 = 147333
+      expect(bills.single.rentCents, 147333);
+      expect(bills.single.totalCents, 147333 - 12350);
     });
 
     test('restoreBackup：非 RentBook 文件 / 高版本 → FormatException', () async {

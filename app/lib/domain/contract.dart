@@ -5,6 +5,7 @@
 library;
 
 import '../../data/app_database.dart' show DepositStatus, RentMode;
+import 'period_mode.dart' show PeriodMode;
 
 /// 交租日候选：1~28 任意一天 + 月末（31）。
 /// 29/30 不单列，避免让用户在「固定日/月末」之间产生歧义（FEATURES.md F-07）。
@@ -23,6 +24,7 @@ class Contract {
     required this.startDate,
     required this.endDate,
     required this.paymentDay,
+    this.periodMode = PeriodMode.anniversary,
     this.rentMode = RentMode.shared,
     this.depositPaidDate,
     required this.depositCents,
@@ -53,6 +55,9 @@ class Contract {
 
   /// 交租日（1~28；月末特殊值 31 表示当月最后一天）
   final int paymentDay;
+
+  /// 账期口径：anniversary 起租日推算 / calendar 自然月折算
+  final PeriodMode periodMode;
 
   /// 租房方式（shared 合租需分摊 / whole 整租不生成分摊）
   final RentMode rentMode;
@@ -86,6 +91,7 @@ class Contract {
     DateTime? startDate,
     DateTime? endDate,
     int? paymentDay,
+    PeriodMode? periodMode,
     RentMode? rentMode,
     DateTime? depositPaidDate,
     bool clearDepositPaidDate = false,
@@ -106,6 +112,7 @@ class Contract {
         startDate: startDate ?? this.startDate,
         endDate: endDate ?? this.endDate,
         paymentDay: paymentDay ?? this.paymentDay,
+        periodMode: periodMode ?? this.periodMode,
         rentMode: rentMode ?? this.rentMode,
         depositPaidDate:
             clearDepositPaidDate ? null : (depositPaidDate ?? this.depositPaidDate),
