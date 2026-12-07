@@ -12,6 +12,7 @@ library;
 import 'package:drift/drift.dart';
 
 import '../domain/contract.dart' as domain;
+import '../domain/payment_day.dart' show nextEffectiveDate;
 import 'app_database.dart';
 import 'billing_repository.dart';
 
@@ -133,14 +134,15 @@ class ContractRepository {
         .get();
   }
 
-  /// 合同的下一账期起点（调价默认生效日；无账期时返回明天）
+  /// 合同的下一账期起点（调价默认生效日）
+  ///
+  /// 无账期时按PaymentDay规则退化为「明天 00:00」（见 domain/payment_day.dart）。
   Future<DateTime> nextPeriodStart(int contractId) async {
     final rows = await (_db.select(_db.billingPeriods)
           ..where((t) => t.contractId.equals(contractId))
           ..orderBy([(t) => OrderingTerm.desc(t.periodStart)]))
         .get();
-    if (rows.isEmpty) return DateTime.now().add(const Duration(days: 1));
-    return rows.first.periodEnd.add(const Duration(days: 1));
+    return nextEffectiveDate(rows.isEmpty ? null : rows.first.periodEnd);
   }
 
   // ============ 固定费用项 ============
