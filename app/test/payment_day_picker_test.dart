@@ -23,6 +23,14 @@ void main() {
     await tester.tap(find.text('25日'));
     expect(picked, 25);
 
+    // F40：下拉菜单必须限制最大高度，否则 31 个候选撑满整屏
+    final dropdown = tester.widget<DropdownButton<int>>(
+        find.byType(DropdownButton<int>));
+    expect(dropdown.menuMaxHeight, isNotNull,
+        reason: '下拉菜单未限制最大高度，会占满屏幕');
+    expect(dropdown.menuMaxHeight! <= 320, isTrue,
+        reason: '下拉菜单最大高度过大');
+
     // 下拉完整候选：2 日（快捷档位之外）
     await tester.tap(find.byType(DropdownButton<int>));
     await tester.pumpAndSettle();

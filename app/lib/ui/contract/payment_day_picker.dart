@@ -42,6 +42,10 @@ class PaymentDayPicker extends StatelessWidget {
             value: inQuick ? null : value,
             hint: const Text('其他日'),
             isDense: true,
+            // F40：31 个候选（1~28 + 月末）默认会撑满整屏，
+            // 限制菜单最大高度≈6 行，超出的滚动查看
+            menuMaxHeight: 280,
+            itemHeight: 48, // Flutter 要求 >= kMinInteractiveDimension(48)
             items: [
               for (final d in paymentDayOptions)
                 DropdownMenuItem<int>(
