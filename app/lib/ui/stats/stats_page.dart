@@ -85,7 +85,8 @@ class StatsPage extends ConsumerWidget {
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (e, _) => Center(child: Text('加载失败：$e')),
         data: (bills) => ListView(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+          // 底部留白加大到 40：滚到末尾时最后一张图卡不贴底部导航栏（真机回归 F-30）
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 40),
           children: [
             // F-30 时间窗切换：12 / 24 / 全部
             Row(
@@ -755,7 +756,8 @@ class _SectionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.all(14),
+        // 卡片底部多留 4px：图例/坐标标签不贴卡片底边（真机回归 F-30）
+        padding: const EdgeInsets.fromLTRB(14, 14, 14, 18),
         decoration: BoxDecoration(
           color: Theme.of(context).colorScheme.surfaceContainerHighest,
           borderRadius: BorderRadius.circular(16),

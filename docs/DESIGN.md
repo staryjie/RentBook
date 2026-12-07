@@ -319,3 +319,10 @@ app_settings KV 设置（通知开关/时间/提前天数组合等）
 - **选型确认**：曾给出「跳列表按该月筛选 / 直接进详情 / 弹窗选账单再进详情」三方案，用户选第三（弹窗选后详情），最贴合原型 `nav('s-bill')` 且覆盖一月多账单。
 - **测试/静态检查**：`stats_engine_test.dart` 补 2 项（自然月匹配含跨年同月排除、无匹配返回空）；复跑 `flutter --no-version-check test --no-pub` → **202 项全通过**，`flutter --no-version-check analyze --no-pub` → 0 issue。
 - **文档**：FEATURES.md F-30 验收标准同步为弹窗选账单进详情。
+
+## 17. F-30 弹窗 widget 测试 / 真机验证 / 底部留白修正（2026-12-07）
+
+- **弹窗可测化**：抽取 `MonthBillsSheet`（具名 StatelessWidget，入参 label/bills/onPick，每条含 `ValueKey('bill-${id}')`），`_showMonthBills` 改用它；新增纯函数 `monthLabelAt(index, data)`（越界返回 null）承接点柱索引→月份映射，去掉 touchCallback 里的重复调用。新增 4 项测试（索引映射合法/越界、弹窗渲染标题金额已交待交、点条回传 id），全量 **206 项通过**；squash 合回 develop（d294b72）。
+- **真机验证**：debug APK 真机跑通 F-30 全链路——统计页点柱 → 弹出「2026-07 账单（1 张）」→ 点账单条 → 进账单详情。本次真机 `adb input tap` 在统计页内容区**有效**（与 M12「ACL 设备内容区点击无效」的记录不同，判断为设备状态相关，非功能差异）。
+- **底部遮挡成因**：Flutter `Scaffold` 的 `bottomNavigationBar`（NavigationBar 高 64）会自动为 body 预留空间，图表**不会被 tab 栏真正覆盖**；真机截图里趋势卡折线看似被切断，实为首屏视口高度不足、卡片下半在视口外，滚动即可见全。原 `ListView` 底部 padding 仅 24、卡片 padding 全 14，导致滚到末尾时最后一张卡贴边。
+- **修正**：`stats_page.dart` 的 `ListView` 底部 padding 24 → 40、卡片 padding `all(14)` → `fromLTRB(14,14,14,18)`，纯粹增大留白，不改动图表尺寸/交互。
