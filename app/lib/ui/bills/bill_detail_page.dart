@@ -21,6 +21,7 @@ import '../../core/palette.dart';
 import '../../data/app_database.dart';
 import '../../data/billing_repository.dart';
 import '../../data/export_service.dart';
+import '../../domain/billing_engine.dart' show billableUsage;
 import '../../providers/providers.dart';
 
 /// 账单详情
@@ -492,9 +493,10 @@ class _DetailCard extends StatelessWidget {
   }
 
   /// 「（10.8 m³ × ¥5.5）」标注：抄表缺失时退化为空
+  /// F39：读数回退时用 billableUsage 从 0 起算（28→8 记 8 m³）
   String _usageNote(MeterEvent? m, String unit, double unitPrice) {
     if (m == null) return '';
-    final usage = m.reading - m.previousReading;
+    final usage = billableUsage(m.reading, m.newMeterBase ?? m.previousReading);
     if (usage <= 0) return '';
     final p = unitPrice == unitPrice.roundToDouble()
         ? unitPrice.round().toString()
@@ -807,7 +809,7 @@ class _MeterCard extends StatelessWidget {
                     ),
                   ),
                   Text(
-                    '${_fmtReading(m.reading - m.previousReading)} ${m.kind == MeterKind.water ? 'm³' : 'kWh'}',
+                    '${_fmtReading(billableUsage(m.reading, m.newMeterBase ?? m.previousReading))} ${m.kind == MeterKind.water ? 'm³' : 'kWh'}',
                     style: TextStyle(
                         fontSize: 13,
                         color: appPalette(

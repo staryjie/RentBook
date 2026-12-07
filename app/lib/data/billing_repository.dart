@@ -323,8 +323,9 @@ class BillingRepository {
   ///
   /// 与统计仓库用量口径的唯一区别是不把「基线 0」当无基线——
   /// 账单侧换表后首段用量本就应从底数 0 起算（如 12.6 − 0 = 12.6）。
+  /// 读数小于基线时按 billableUsage 从 0 起算（F39：不再强制改数/换表）。
   double _billableUsage(MeterEvent m) =>
-      m.reading - (m.newMeterBase ?? m.previousReading);
+      billableUsage(m.reading, m.newMeterBase ?? m.previousReading);
 
   /// 指定时间范围内最近一条指定类型抄表（readingDate 相同时按 createdAt、id 倒序取最新）
   ///
@@ -398,11 +399,7 @@ class BillingRepository {
         : await _meterInPeriod(
             contractId, kind, period.periodStart, period.periodEnd);
     if (existing != null) {
-      // 换表后录新表读数：比较基线用 newMeterBase（新表底数），不是旧表 previousReading
-      final existingBaseline = existing.newMeterBase ?? existing.previousReading;
-      if (reading < existingBaseline && newMeterBase == null) {
-        throw ArgumentError('新读数小于上期读数（如换表请提供新表底数）');
-      }
+      // F39：读数低于基线不再拒绝——按 billableUsage 从 0 起算
       await (_db.update(_db.meterEvents)
             ..where((t) => t.id.equals(existing.id)))
           .write(MeterEventsCompanion(
@@ -421,9 +418,7 @@ class BillingRepository {
     }
 
     // 账期内首条抄表 → 正常追加（previousReading 即账期基线）
-    if (reading < previousReading && newMeterBase == null) {
-      throw ArgumentError('新读数小于上期读数（如换表请提供新表底数）');
-    }
+    // F39：读数回退（如 28→8）不再拒绝，按 billableUsage 从 0 起算
     final id = await _db.into(_db.meterEvents).insert(MeterEventsCompanion.insert(
           contractId: contractId,
           kind: kind,

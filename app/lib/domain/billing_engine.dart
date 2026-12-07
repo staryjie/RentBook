@@ -15,6 +15,16 @@ library;
 
 import 'period_mode.dart';
 
+/// 用量口径（F39，DESIGN.md §2.3）：
+/// 基线 = 换表底数(newMeterBase) ?? 上期读数(previousReading)。
+/// * 读数 >= 基线 → 差值（常规）
+/// * 读数 < 基线 → 视为表从 0 重新起算，按本期读数本身计费
+///
+/// 用户可录入任意读数（如上一期 28 m³、本期 8 m³），不再强制改数或强制走换表流程；
+/// 回退时按录入值计费，避免出现负用量/负账单。此前依赖 throw ArgumentError 的拦截已移除。
+double billableUsage(double reading, double baseline) =>
+    reading >= baseline ? reading - baseline : reading;
+
 /// 账期区间（periodStart 00:00 ~ periodEnd 24:00）
 class PeriodRange {
   PeriodRange({

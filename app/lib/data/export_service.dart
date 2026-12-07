@@ -16,6 +16,7 @@ import 'package:share_plus/share_plus.dart';
 
 import 'app_database.dart';
 import 'billing_repository.dart' show BillView;
+import '../domain/billing_engine.dart' show billableUsage;
 import '../domain/export_builder.dart';
 
 // 注：_$AppDatabase 等生成类定义在 app_database.g.dart（app_database.dart 的 part），
@@ -126,7 +127,7 @@ class ExportService {
           isWater ? view.periodStart : view.periodStart);
       lines.add((
         label: isWater ? '💧 水费' : '⚡ 电费',
-        usage: m.reading - m.previousReading,
+        usage: billableUsage(m.reading, m.newMeterBase ?? m.previousReading),
         unit: isWater ? 'm³' : 'kWh',
         unitPrice: unitPrice,
         cents: isWater ? view.bill.waterCents : view.bill.elecCents,

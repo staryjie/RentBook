@@ -596,11 +596,12 @@ class _TodoCard extends ConsumerWidget {
     // 近两期电用量 → 异常提示（>×1.5 时显示百分比）
     int? anomalyPct;
     final elec = await repo.latestMeter(contractId, MeterKind.electricity);
-    if (elec != null && elec.previousReading > 0) {
-      final last = elec.reading - elec.previousReading;
+    if (elec != null) {
+      final last = billableUsage(elec.reading, elec.newMeterBase ?? elec.previousReading);
       final prevRow = await _prevElec(repo, contractId, elec.id);
-      if (prevRow != null && prevRow.previousReading > 0) {
-        final prev = prevRow.reading - prevRow.previousReading;
+      if (prevRow != null) {
+        final prev = billableUsage(
+            prevRow.reading, prevRow.newMeterBase ?? prevRow.previousReading);
         if (prev > 0 && last > prev * 1.5) {
           anomalyPct = (((last - prev) / prev) * 100).round();
         }

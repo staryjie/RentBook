@@ -7,6 +7,18 @@ void main() {
     return DateTime(p[0], p[1], p[2]);
   }
 
+  group('billableUsage（F39：读数回退从 0 起算）', () {
+    test('常规：读数 >= 基线 → 差值', () {
+      expect(billableUsage(28, 18), 10);
+    });
+    test('回退：上一期 28、本期 8 → 记 8 m³，不是 -20', () {
+      expect(billableUsage(8, 28), 8);
+    });
+    test('换表底数 0：读数 12.6 → 12.6', () {
+      expect(billableUsage(12.6, 0), closeTo(12.6, 1e-9));
+    });
+  });
+
   group('addMonthsSameDay', () {
     test('普通月份 +1', () {
       expect(addMonthsSameDay(d('2026-01-15'), 1), d('2026-02-15'));

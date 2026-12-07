@@ -1,5 +1,6 @@
 import 'package:drift/drift.dart' hide isNull;
 import 'package:rentbook/data/app_database.dart';
+import 'package:rentbook/domain/billing_engine.dart' show billableUsage;
 import 'package:rentbook/domain/stats_engine.dart';
 
 /// 统计仓库：把 drift 查询结果喂给纯 Dart 统计引擎
@@ -63,10 +64,11 @@ class StatsRepository {
   }
 
   /// 用量推导；无基线（previousReading=0 且无换表底数）返回 null
+  /// F39：读数回退时按 billableUsage 从 0 起算（如 28→8 记 8 m³），不返回负值
   double? _usageOf(MeterEvent row) {
     final prev = row.newMeterBase ?? row.previousReading;
     if (prev == 0) return null; // 首期无基线：无法算用量（真机回归 M8）
-    return row.reading - prev;
+    return billableUsage(row.reading, prev);
   }
 
   /// 该合同在抄表日生效的单价（effectiveFrom <= readingDate 最近一条）

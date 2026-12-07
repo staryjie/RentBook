@@ -1,4 +1,5 @@
-/// F-10/F-11 录读数页 widget 测试：新读数低于基线 → 弹「换表 / 估读」例外流程
+/// F39 录读数页 widget 测试：读数低于基线不再强制改数/换表/估读，
+/// 直接按用户输入记录，用量从 0 起算。
 library;
 
 import 'package:drift/drift.dart' hide isNull, isNotNull;
@@ -61,20 +62,23 @@ void main() {
     }
   }
 
-  testWidgets('读数低于基线 → 弹换表/估读两选项，选估读 → 估算读数弹窗', (tester) async {
+  testWidgets('读数低于基线：不弹强制换表/估读框，预览按从 0 起算显示 1050 m³', (tester) async {
     final id = await seed();
     await tester.pumpWidget(host(id));
     await settle(tester);
 
-    // 第一个 TextField 是水表读数框（无 label，仅 hint「输入本期读数」）
     final fields = find.byType(TextField);
     expect(fields, findsNWidgets(2), reason: '水表 + 电表两个读数框');
+    // 基线水表 1080，录入 1050（回退）
     await tester.enterText(fields.at(0), '1050');
     await settle(tester);
 
-    // 生成账单 → 确认生成（确认弹窗 sh-gen）→ 触发 _save 的基线校验
+    // F39：预览卡显示用量 = 1050 m³（billableUsage 从 0 起算），而不是 null/负号
+    expect(find.textContaining('1050 m³'), findsOneWidget,
+        reason: '回退读数按本期读数本身计费');
+
+    // 生成账单 → 确认生成：不应再出现「读数低于上期」强制弹窗
     final genBtn = find.text('生成账单', skipOffstage: false);
-    expect(genBtn, findsOneWidget);
     await tester.ensureVisible(genBtn);
     await settle(tester);
     await tester.tap(genBtn, warnIfMissed: false);
@@ -83,26 +87,16 @@ void main() {
     await tester.tap(find.text('确认生成'));
     await settle(tester);
 
-    // F-10/F-11：低于基线弹窗出现
-    expect(find.textContaining('水表读数低于上期'), findsOneWidget);
-    expect(find.text('换表登记'), findsOneWidget);
-    expect(find.text('按估读录入'), findsOneWidget);
+    expect(find.textContaining('水表读数低于上期'), findsNothing,
+        reason: 'F39：不再强制改数/换表/估读');
+    expect(find.text('按估读录入'), findsNothing);
 
-    // 选估读 → 估算读数弹窗
-    await tester.tap(find.text('按估读录入'));
-    await settle(tester);
-    expect(find.text('估读本期读数'), findsOneWidget);
-    expect(find.text('确认估读'), findsOneWidget);
-
-    // 估算读数预填为基线 1080.0，输入更低值应被拦住并提示
-    final estimateField = find.byWidgetPredicate((w) =>
-        w is TextField && (w.decoration?.labelText ?? '').contains('估算读数'));
-    expect(estimateField, findsOneWidget);
-    await tester.enterText(estimateField, '1000');
-    await tester.tap(find.text('确认估读'));
-    await settle(tester);
-    expect(find.textContaining('估读读数不能低于上期基线', skipOffstage: false),
-        findsOneWidget,
-        reason: '估读读数必须 >= 基线，否则负用量');
+    // 数据库按用户录入的原值记录（本期账期内替换那条）
+    final rows = await (db.select(db.meterEvents)
+          ..where((t) =>
+              t.contractId.equals(id) & t.kind.equalsValue(MeterKind.water)))
+        .get();
+    expect(rows.any((r) => r.reading == 1050), isTrue,
+        reason: '读数按用户输入的 1050 原样记录');
   });
 }

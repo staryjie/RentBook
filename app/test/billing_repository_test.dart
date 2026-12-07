@@ -171,17 +171,28 @@ void main() {
     expect(bill.totalCents, 260000 + 9600);
   });
 
-  test('读数回退被拒绝', () async {
+  test('读数回退允许录入（F39）：28→8 按 8 m³ 计费，不抛错不强制换表', () async {
     final id = await seedContract();
-    expect(
-      () => repo.recordMeterEvent(
-        contractId: id,
-        kind: MeterKind.water,
-        reading: 1000,
-        previousReading: 1100,
-      ),
-      throwsArgumentError,
+    await repo.ensurePeriods(id, lookAheadDays: 0);
+    final period = await repo.currentPeriod(id);
+    final billId = await repo.generateBill(period!.id);
+
+    await repo.recordMeterEvent(
+      contractId: id,
+      kind: MeterKind.water,
+      reading: 8,
+      previousReading: 28, // 上期 28 m³，本期 8 m³：回退
     );
+
+    final rows = await (db.select(db.meterEvents)
+          ..where((t) =>
+              t.contractId.equals(id) & t.kind.equalsValue(MeterKind.water)))
+        .get();
+    expect(rows.single.reading, 8, reason: '按用户录入的原值记录，不被改写');
+    expect(rows.single.previousReading, 28);
+    final bill = await (db.select(db.bills)..where((t) => t.id.equals(billId)))
+        .getSingle();
+    expect(bill.waterCents, 4400); // 8 × ¥5.5，从 0 起算而非负数
   });
 
   test('换表后正常录数（替换路径）：不改 newMeterBase、按底数校验读数', () async {
@@ -316,7 +327,7 @@ void main() {
     expect(inPeriod!.reading, 1090.0);
   });
 
-  test('修正读数低于基线被拒绝', () async {
+  test('修正读数低于基线允许记录（F39）：1086.4→1000 按 1000 计费', () async {
     final id = await seedContract();
     await repo.ensurePeriods(id, lookAheadDays: 0);
     await repo.recordMeterEvent(
@@ -325,15 +336,20 @@ void main() {
       reading: 1086.4,
       previousReading: 1075.6,
     );
-    expect(
-      () => repo.recordMeterEvent(
-        contractId: id,
-        kind: MeterKind.water,
-        reading: 1000, // < 基线 1075.6
-        previousReading: 1086.4,
-      ),
-      throwsArgumentError,
+    await repo.recordMeterEvent(
+      contractId: id,
+      kind: MeterKind.water,
+      reading: 1000, // < 基线 1075.6：F39 不再拒绝，按 1000 从 0 起算
+      previousReading: 1086.4,
     );
+    final inPeriod = await repo.meterInCurrentPeriod(id, MeterKind.water);
+    expect(inPeriod!.reading, 1000);
+
+    final period = await repo.currentPeriod(id);
+    final bill = await (db.select(db.bills)
+          ..where((t) => t.periodId.equals(period!.id)))
+        .getSingle();
+    expect(bill.waterCents, 550000); // 1000 × ¥5.5
   });
 
   test('期次缺失时录读数 → 自动补生成期次并出账（真机回归 bug）', () async {
