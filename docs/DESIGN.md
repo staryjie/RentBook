@@ -265,5 +265,5 @@ app_settings KV 设置（通知开关/时间/提前天数组合等）
 
 - **交租日生效日口径**：新增 `domain/payment_day.dart::nextEffectiveDate`（纯 Dart，可单测），UI `_resolveEffectiveFrom` 与 `ContractRepository.nextPeriodStart` 共用；有账期取期末次日 00:00、无账期取明天 00:00，剥离 `periodEnd` 自带的 23:59:59；FEATURES.md F-01c 验收标准补明确。
 - **附件 MIME 文件头探测**：`domain/attachment.dart` 新增 `attachmentMimeFromBytes(List<int> head, {String? extension})`；UI `_add()` 改为读取文件前 16 字节判定（只读首个分块，不整file载入）；魔数覆盖 PDF/JPEG/PNG/GIF/WebP/BMP/ZIP(docx,xlsx)/OLE2(doc,xls)，扩展名仅在纯文本（全字节可打印）时兜底；EXE 改名 PDF 会被识别为 octet-stream 而非误导预览。
-- **测试**：新增 `payment_day_test.dart`（4 项）、`attachment_test.dart` 扩展 5 项、`contract_repository_test.dart` 补 2 项（有/无账期 fallback）；全量 `flutter --no-version-check test --no-pub` → **190 项全通过**；`flutter analyze` → 0 error（10 条既有 info 不阻塞）。
+- **测试/静态检查**：新增 `payment_day_test.dart`（4 项）、`attachment_test.dart` 扩展 5 项、`contract_repository_test.dart` 补 2 项（有/无账期 fallback）；全量 `flutter --no-version-check test --no-pub` → **190 项全通过**。M11 后续 `style` 清理把 10 条 lint info 全部消掉（异步 context 守卫、`const` 构造、`surfaceVariant` 弃用、未用 `_modeLabel`），`flutter --no-version-check analyze --no-pub` → **0 issue**。
 - **文档**：DESIGN.md 规则 11/attachments 表/本节、FEATURES.md F-01c/F-05 同步。
