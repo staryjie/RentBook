@@ -604,7 +604,7 @@ class _PaymentDayPicker extends StatelessWidget {
 }
 
 class _StepIndicator extends StatelessWidget {
-  const _StepIndicator({required this.current, super.key});
+  const _StepIndicator({required this.current});
 
   final int current;
   static const labels = ['基础信息', '价格', '固定费用项', '室友与分摊'];
@@ -629,7 +629,9 @@ class _StepIndicator extends StatelessWidget {
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
                       color:
-                          i == current ? scheme.primary : scheme.surfaceVariant,
+                          i == current
+                              ? scheme.primary
+                              : scheme.surfaceContainerHighest,
                     ),
                     child: Text(
                       '${i + 1}',
@@ -664,7 +666,7 @@ class _StepIndicator extends StatelessWidget {
 }
 
 class _FeeSheet extends StatefulWidget {
-  const _FeeSheet({required this.onSave, this.presetName, super.key});
+  const _FeeSheet({required this.onSave, this.presetName});
 
   final String? presetName;
   final Future<void> Function(String name, int amountCents) onSave;

@@ -231,12 +231,6 @@ class _RoommatesPageState extends ConsumerState<RoommatesPage> {
         SplitKind.electricity => '电费',
       };
 
-  String _modeLabel(SplitMode mode) => switch (mode) {
-        SplitMode.perHead => '人头均摊',
-        SplitMode.ratio => '固定比例',
-        SplitMode.fixed => '固定金额',
-      };
-
   Widget _ruleChip(Roommate roommate, SplitKind kind, SplitMode mode) {
     final rule = _ruleFor(roommate.id, kind);
     final selected = rule?.mode == mode;
@@ -751,7 +745,7 @@ class _AddRoommateSheetState extends State<_AddRoommateSheet> {
             child: OutlinedButton(
               onPressed: () async {
                 final ok = await widget.onDemo();
-                if (ok && mounted) Navigator.pop(context);
+                if (ok && context.mounted) Navigator.pop(context);
               },
               child: const Text('载入演示室友（原型演示用假名）'),
             ),

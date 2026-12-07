@@ -198,7 +198,7 @@ void main() {
           ));
       await billing.adjustBill(billId, -5000, note: '内部备注');
       await (db.update(db.bills)..where((t) => t.id.equals(billId)))
-          .write(BillsCompanion(note: const Value('合同备注')));
+          .write(const BillsCompanion(note: Value('合同备注')));
 
       final roommateText = await svc.monthlyBillText(
         billId,

@@ -1569,9 +1569,9 @@ class _RenewSheetState extends ConsumerState<_RenewSheet> {
           const Text('调整租期',
               style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
           const SizedBox(height: 4),
-          Text(
+          const Text(
             '调整后账期自动重新对齐',
-            style: const TextStyle(fontSize: 12, color: Color(0xFF8E8E93)),
+            style: TextStyle(fontSize: 12, color: Color(0xFF8E8E93)),
           ),
           const SizedBox(height: 12),
           InputDecorator(

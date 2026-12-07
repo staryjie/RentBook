@@ -348,9 +348,10 @@ class _ShareSheetState extends ConsumerState<_ShareSheet> {
           ShareParams(text: text, subject: subject),
         );
       }
-      if (context.mounted) Navigator.of(context).pop();
+      if (!mounted) return;
+      Navigator.of(context).pop();
     } catch (e) {
-      if (context.mounted) {
+      if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('分享失败：$e')),
         );
@@ -1092,7 +1093,7 @@ class _PaySheetState extends ConsumerState<_PaySheet> {
           // F-16 实付金额
           TextField(
             controller: _amountCtrl,
-            keyboardType: TextInputType.numberWithOptions(decimal: true),
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
             decoration: InputDecoration(
               labelText: '实付金额（元）',
               prefixText: '¥',
