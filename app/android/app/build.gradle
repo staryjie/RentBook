@@ -7,6 +7,14 @@ plugins {
 
 android {
     namespace = "com.staryjie.rentbook"
+    // 正式签名凭据放在仓库外（D:/keys/rentbook/key.properties），避免密钥随代码入库。
+    // 文件缺失时回退 debug 签名，保证其他机器/CI 仍能直接构建。
+    def keystorePropsFile = file('D:/keys/rentbook/key.properties')
+    def hasReleaseKeystore = keystorePropsFile.exists()
+    def keystoreProps = new Properties()
+    if (hasReleaseKeystore) {
+        keystorePropsFile.withInputStream { keystoreProps.load(it) }
+    }
     // Flutter 3.24 默认 compileSdk 34，但 flutter_local_notifications 19.x 要求 35，
     // 显式写死避免 flutter.* 扩展在插件评估期的解析差异。
     // NDK 26.1：插件链（file_picker/share_plus 等）统一要求，向后兼容取最高。
@@ -35,11 +43,21 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        release {
+            if (hasReleaseKeystore) {
+                keyAlias keystoreProps['keyAlias']
+                keyPassword keystoreProps['keyPassword']
+                storeFile file(keystoreProps['storeFile'])
+                storePassword keystoreProps['storePassword']
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.debug
+            // 有正式 keystore 用正式签名；没有则回退 debug 签名保证构建可用
+            signingConfig = hasReleaseKeystore ? signingConfigs.release : signingConfigs.debug
         }
     }
 }

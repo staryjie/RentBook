@@ -334,3 +334,11 @@ app_settings KV 设置（通知开关/时间/提前天数组合等）
 - **验证结果**（真机 1200×2670，包 com.staryjie.rentbook）：统计页点 7 月柱 → 弹窗显示「2026-07 账单（2 张）」，两条分别 ¥2,600.00 已交 / ¥2,721.00 待交；点第二条 → 进账单详情页显示 ¥2,721.00、7 月账期、费用明细与抄表记录一致。**多账单弹窗与详情跳转真机通过**。
 - **数据恢复**：验证后 force-stop App，把验证前备份的原库推回，复核账单恢复为 4 张（period 1 回到 1 张），测试数据未留在设备上。
 - **截图证据**（临时目录，webp 1200×2670）：`mb_sheet2.png`（两账单弹窗）、`mb_detail2.png`（第二条详情）。
+
+## 19. Android 正式签名配置（2026-12-07）
+
+- **凭据位置**：keystore 与密码放在仓库外 `D:\keys\rentbook\`（`rentbook-release.jks` + `key.properties`），不入库。alias=`rentbook`，RSA 2048，有效期 10000 天，DN=`CN=RentBook, OU=Personal, O=Personal, L=Beijing, ST=Beijing, C=CN`。
+- **build.gradle 改造**：`app/android/app/build.gradle` 在 `android{}` 顶部读取 `D:/keys/rentbook/key.properties`，文件存在则配 `signingConfigs.release`，`buildTypes.release.signingConfig` 按「有正式 keystore 用正式、否则回退 debug」选择——换机器/CI 无该文件时仍可构建。
+- **验证**：`keytool -printcert -jarfile app-release.apk` 显示签名者 `CN=RentBook...`（非 `CN=Android Debug`），正式签名生效；release 包 29.0 MB。
+- **⚠️ 签名切换的副作用**：Android 不允许不同签名的包覆盖安装（`INSTALL_FAILED_UPDATE_INCOMPATIBLE`），只能先 `adb uninstall` 再装——**卸载会清空应用数据**。本次卸载前尝试 `adb backup` 备份，但该 release 包非 debuggable 导致 `run-as` 失效、backup 需设备手动确认且未完成，设备上的演示数据（合同 M9Fill + 4 张账单）因此清空。教训：**换签名前必须先用可用手段导出数据**（debug 包可在卸载前 `run-as cat` 拉取数据库；正式包需走 App 内导出/备份功能）。
+- **通知权限**：正式包首次启动弹系统通知授权框，属用户隐私决策，不代为点击。
