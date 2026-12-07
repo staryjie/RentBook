@@ -48,6 +48,10 @@ final statsMetersProvider = FutureProvider.autoDispose<List<StatsMeter>>((ref) {
   return ref.watch(statsRepositoryProvider).loadMeters(months: window, contractId: contractId);
 });
 
+/// 点柱命中的月份标签（越界返回 null），便于单测 touchCallback 的索引→月份映射。
+String? monthLabelAt(int index, List<MonthlyAgg> data) =>
+    (index >= 0 && index < data.length) ? data[index].label : null;
+
 /// 统计页（原型 s-stats 还原）：统计卡 + 堆叠柱状图 + 水电折线
 class StatsPage extends ConsumerWidget {
   const StatsPage({super.key});
@@ -295,11 +299,9 @@ class _BarCard extends StatelessWidget {
         touchCallback: (event, response) {
           if (event is FlTapUpEvent &&
               response != null &&
-              response.spot != null &&
-              response.spot!.touchedBarGroupIndex >= 0 &&
-              response.spot!.touchedBarGroupIndex < data.length) {
-            final label = data[response.spot!.touchedBarGroupIndex].label;
-            _showMonthBills(context, label);
+              response.spot != null) {
+            final label = monthLabelAt(response.spot!.touchedBarGroupIndex, data);
+            if (label != null) _showMonthBills(context, label);
           }
         },
       ),
@@ -344,46 +346,13 @@ class _BarCard extends StatelessWidget {
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.transparent,
-      builder: (ctx) => Container(
-        decoration: BoxDecoration(
-          color: appPalette(ctx, PaletteSlot.card),
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(18)),
-        ),
-        padding: const EdgeInsets.fromLTRB(16, 18, 16, 24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('$label 账单（${monthBills.length} 张）',
-                style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                    color: appPalette(ctx, PaletteSlot.textPrimary))),
-            const SizedBox(height: 12),
-            ...monthBills.map((b) => ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: CircleAvatar(
-                    backgroundColor: b.paid
-                        ? RentBookColors.primary.withOpacity(0.15)
-                        : const Color(0xFFFF9500).withOpacity(0.15),
-                    child: Icon(
-                      b.paid ? Icons.check_circle : Icons.schedule,
-                      color: b.paid ? RentBookColors.primary : const Color(0xFFFF9500),
-                      size: 20,
-                    ),
-                  ),
-                  title: Text('交租日 ${b.dueDate.month}月${b.dueDate.day}日 · ${formatCents(b.totalCents)}',
-                      style: const TextStyle(fontSize: 14)),
-                  subtitle: Text(b.paid ? '已交' : '待交',
-                      style: const TextStyle(fontSize: 12, color: Color(0xFF8E8E93))),
-                  trailing: const Icon(Icons.chevron_right, size: 18),
-                  onTap: () {
-                    Navigator.of(ctx).pop();
-                    context.push('/bills/${b.id}');
-                  },
-                )),
-          ],
-        ),
+      builder: (_) => MonthBillsSheet(
+        label: label,
+        bills: monthBills,
+        onPick: (bill) {
+          Navigator.of(context).pop();
+          context.push('/bills/${bill.id}');
+        },
       ),
     );
   }
@@ -404,6 +373,63 @@ class _BarCard extends StatelessWidget {
           const SizedBox(width: 5),
           Text(label, style: const TextStyle(fontSize: 12, color: Color(0xFF666F7D))),
         ],
+      );
+}
+
+/// 点柱后弹出的当月账单选择列表（独立 widget 便于 widget 测试）。
+/// [onPick] 回传被点击账单，由调用方负责弹窗 pop + 路由跳转。
+class MonthBillsSheet extends StatelessWidget {
+  const MonthBillsSheet({
+    super.key,
+    required this.label,
+    required this.bills,
+    required this.onPick,
+  });
+
+  final String label;
+  final List<StatsBill> bills;
+  final ValueChanged<StatsBill> onPick;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        decoration: BoxDecoration(
+          color: appPalette(context, PaletteSlot.card),
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(18)),
+        ),
+        padding: const EdgeInsets.fromLTRB(16, 18, 16, 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('$label 账单（${bills.length} 张）',
+                style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    color: appPalette(context, PaletteSlot.textPrimary))),
+            const SizedBox(height: 12),
+            ...bills.map((b) => ListTile(
+                  key: ValueKey('bill-${b.id}'),
+                  contentPadding: EdgeInsets.zero,
+                  leading: CircleAvatar(
+                    backgroundColor: b.paid
+                        ? RentBookColors.primary.withOpacity(0.15)
+                        : const Color(0xFFFF9500).withOpacity(0.15),
+                    child: Icon(
+                      b.paid ? Icons.check_circle : Icons.schedule,
+                      color: b.paid ? RentBookColors.primary : const Color(0xFFFF9500),
+                      size: 20,
+                    ),
+                  ),
+                  title: Text(
+                      '交租日 ${b.dueDate.month}月${b.dueDate.day}日 · ${formatCents(b.totalCents)}',
+                      style: const TextStyle(fontSize: 14)),
+                  subtitle: Text(b.paid ? '已交' : '待交',
+                      style: const TextStyle(fontSize: 12, color: Color(0xFF8E8E93))),
+                  trailing: const Icon(Icons.chevron_right, size: 18),
+                  onTap: () => onPick(b),
+                )),
+          ],
+        ),
       );
 }
 
