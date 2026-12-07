@@ -212,6 +212,28 @@ void main() {
       expect(bill.single.periodId, periodsBefore.first.id);
     });
 
+    test('F-19b 既有账期分支带读数 → 每条表型只写一条 meter_event（不重复）', () async {
+      final id = await seedContract();
+      final repo = BillingRepository(db);
+      await repo.ensurePeriods(id, lookAheadDays: 40);
+      final written = await svc.writeImport(id, [
+        ImportRow(
+          month: DateTime(2026, 11, 14),
+          rentCents: 260000,
+          waterMeterReading: 1020.5,
+          elecMeterReading: 4400,
+        ),
+      ]);
+      expect(written, 1);
+      final events = await (db.select(db.meterEvents)
+            ..where((t) => t.contractId.equals(id)))
+          .get();
+      expect(events.length, 2,
+          reason: 'F-19b：writeImport 既有账期分支第257/278行重复调用 _writeMeterEvents');
+      expect(events.where((e) => e.kind == MeterKind.water).length, 1);
+      expect(events.where((e) => e.kind == MeterKind.electricity).length, 1);
+    });
+
     test('同月已存在账单 → 跳过不重复写入', () async {
       final id = await seedContract();
       final row = ImportRow(month: DateTime(2026, 7), rentCents: 260000);

@@ -519,18 +519,118 @@ class _MeterEntryPageState extends ConsumerState<MeterEntryPage> {
     return file.path;
   }
 
+  /// F-10/F-11：读数低于基线时的例外选择（换表登记 / 估读录入 / 取消）
+  Future<_BelowBaselineChoice?> _askBelowBaseline(
+      MeterKind kind, double reading, double baseline) async {
+    final unit = kind == MeterKind.water ? 'm³' : 'kWh';
+    final label = kind == MeterKind.water ? '水表' : '电表';
+    return showModalBottomSheet<_BelowBaselineChoice>(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 18, 20, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('$label读数低于上期',
+                  style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 6),
+              Text('本次录入 $reading $unit，上期基线 $baseline $unit。'
+                  '请确认是换了新表，还是按估读录入（估读只算本期，不影响下期基线）。',
+                  style: const TextStyle(fontSize: 13, color: Color(0xFF6B7280))),
+              const SizedBox(height: 14),
+              ListTile(
+                leading: const Text('🔁'),
+                title: const Text('换表登记'),
+                subtitle: const Text('登记新表底数，按新表读数计费'),
+                onTap: () => Navigator.pop(context, _BelowBaselineChoice.replace),
+              ),
+              ListTile(
+                leading: const Text('📊'),
+                title: const Text('按估读录入'),
+                subtitle: const Text('估算一个读数，仅用于本期账单'),
+                onTap: () => Navigator.pop(context, _BelowBaselineChoice.estimate),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// F-10/F-11 估读：让用户输入估算读数（应 >= 基线，避免负用量）。
+  /// 预填基线值；返回 null 表示取消。
+  /// controller 由 sheet 自身 State 持有并在其 dispose 时释放——若在 showModalBottomSheet
+  /// 返回后立即 dispose，退出动画期间 TextField 仍在树中，会报「used after being disposed」。
+  Future<double?> _askEstimateReading(MeterKind kind, double baseline) async {
+    final unit = kind == MeterKind.water ? 'm³' : 'kWh';
+    double? confirmed;
+    final ok = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => _EstimateReadingSheet(
+        unit: unit,
+        baseline: baseline,
+        onConfirm: (value) => confirmed = value,
+      ),
+    );
+    return ok == true ? confirmed : null;
+  }
+
   Future<void> _save() async {
     setState(() {
       _error = null;
       _saving = true;
     });
     try {
-      final water = _parse(_waterCtrl.text);
-      final elec = _parse(_elecCtrl.text);
+      var water = _parse(_waterCtrl.text);
+      var elec = _parse(_elecCtrl.text);
       if (water == null && elec == null) {
         setState(() => _error = '请至少填写一项读数');
         return;
       }
+      var waterEstimate = false;
+      var elecEstimate = false;
+
+      // F-10/F-11：新读数 < 基线 → 弹「换表 / 估读」例外流程
+      if (water != null && _waterBaseline != null && water < _waterBaseline!) {
+        final choice =
+            await _askBelowBaseline(MeterKind.water, water, _waterBaseline!);
+        if (choice == _BelowBaselineChoice.replace) {
+          if (mounted) context.push('/contracts/${widget.contractId}/meter-replace');
+          return;
+        }
+        if (choice != _BelowBaselineChoice.estimate) return;
+        final estimated = await _askEstimateReading(MeterKind.water, _waterBaseline!);
+        if (estimated == null) return;
+        if (estimated < _waterBaseline!) {
+          setState(() => _error = '估读读数不能低于上期基线 $_waterBaseline');
+          return;
+        }
+        water = estimated;
+        waterEstimate = true;
+      }
+      if (elec != null && _elecBaseline != null && elec < _elecBaseline!) {
+        final choice =
+            await _askBelowBaseline(MeterKind.electricity, elec, _elecBaseline!);
+        if (choice == _BelowBaselineChoice.replace) {
+          if (mounted) context.push('/contracts/${widget.contractId}/meter-replace');
+          return;
+        }
+        if (choice != _BelowBaselineChoice.estimate) return;
+        final estimated =
+            await _askEstimateReading(MeterKind.electricity, _elecBaseline!);
+        if (estimated == null) return;
+        if (estimated < _elecBaseline!) {
+          setState(() => _error = '估读读数不能低于上期基线 $_elecBaseline');
+          return;
+        }
+        elec = estimated;
+        elecEstimate = true;
+      }
+
       // previousReading 传「基线」：当期已有抄表时仓库走替换路径（忽略该参数，
       // 保留原基线）；当期首录时它=上期末读数，作为账期基线入库
       if (water != null) {
@@ -539,6 +639,7 @@ class _MeterEntryPageState extends ConsumerState<MeterEntryPage> {
           kind: MeterKind.water,
           reading: water,
           previousReading: _waterBaseline ?? 0,
+          isEstimate: waterEstimate,
         );
         await _persistPhoto(
             _waterPhoto, _waterPreview, 'w', water, id, 'm³');
@@ -549,6 +650,7 @@ class _MeterEntryPageState extends ConsumerState<MeterEntryPage> {
           kind: MeterKind.electricity,
           reading: elec,
           previousReading: _elecBaseline ?? 0,
+          isEstimate: elecEstimate,
         );
         await _persistPhoto(
             _elecPhoto, _elecPreview, 'e', elec, id, 'kWh');
@@ -563,6 +665,9 @@ class _MeterEntryPageState extends ConsumerState<MeterEntryPage> {
     }
   }
 }
+
+/// 读数低于基线时的例外选择
+enum _BelowBaselineChoice { replace, estimate }
 
 /// 单表输入卡
 class _MeterInputCard extends StatelessWidget {
@@ -879,4 +984,75 @@ class _PreviewCard extends StatelessWidget {
           ],
         ),
       );
+}
+
+/// 估读输入底部弹窗（F-10/F-11）。
+/// controller 由本 State 持有，随 widget 卸载才 dispose——避免调用方在
+/// showModalBottomSheet 返回后立即 dispose、而退出动画期间 TextField 仍在树中导致的报错。
+class _EstimateReadingSheet extends StatefulWidget {
+  final String unit;
+  final double baseline;
+  final ValueChanged<double?> onConfirm;
+
+  const _EstimateReadingSheet({
+    required this.unit,
+    required this.baseline,
+    required this.onConfirm,
+  });
+
+  @override
+  State<_EstimateReadingSheet> createState() => _EstimateReadingSheetState();
+}
+
+class _EstimateReadingSheetState extends State<_EstimateReadingSheet> {
+  late final TextEditingController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = TextEditingController(text: widget.baseline.toStringAsFixed(1));
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+          20, 18, 20, 24 + MediaQuery.of(context).viewInsets.bottom),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('估读本期读数',
+              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 6),
+          Text('估算一个本期读数（${widget.unit}），仅计入本期账单；'
+              '下期仍以本次估读前的真实读数为基线。',
+              style: const TextStyle(fontSize: 13, color: Color(0xFF6B7280))),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _ctrl,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: InputDecoration(labelText: '估算读数（${widget.unit}）'),
+          ),
+          const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton(
+              onPressed: () {
+                widget.onConfirm(double.tryParse(_ctrl.text.trim()));
+                Navigator.pop(context, true);
+              },
+              child: const Text('确认估读'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }

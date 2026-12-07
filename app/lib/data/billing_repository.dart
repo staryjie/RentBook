@@ -24,6 +24,7 @@ class BillView {
     required this.periodEnd,
     required this.dueDate,
     required this.contractTitle,
+    this.isPartial = false,
   });
 
   final Bill bill;
@@ -31,6 +32,9 @@ class BillView {
   final DateTime periodEnd;
   final DateTime dueDate;
   final String contractTitle;
+
+  /// F-15 非整月账期（首期/衔接期，天数 < 30）
+  final bool isPartial;
 
   /// 展示状态：pending 且已过交租日 → overdue（不回写数据库）
   BillDbStatus get displayStatus {
@@ -105,6 +109,7 @@ class BillingRepository {
             periodStart: pr.periodStart,
             periodEnd: pr.periodEnd,
             dueDate: pr.dueDate,
+            isPartial: Value(pr.days < 30), // F-15：非整月标志（首期/衔接期）
           ));
       created++;
     }
@@ -185,14 +190,14 @@ class BillingRepository {
         : (_billableUsage(elec) * price.elecUnitPrice * 100)
             .round();
 
-    // 4. 固定项（已启用 + 已生效）
+    // 4. 固定项（已启用 + 已生效）；F-15：非整月按天折算，分母固定 30
     final fees = await (_db.select(_db.fixedFees)
           ..where((t) =>
               t.contractId.equals(period.contractId) & t.active.equals(true)))
         .get();
     final fixedCents = fees
         .where((f) => !dayStart(f.effectiveFrom).isAfter(dayStart(period.periodStart)))
-        .fold(0, (sum, f) => sum + f.amountCents);
+        .fold(0, (sum, f) => sum + prorateRentCents(monthlyRentCents: f.amountCents, days: days));
 
     final total = rentCents + waterCents + elecCents + fixedCents; // adjust 由调整接口维护
 
@@ -367,6 +372,7 @@ class BillingRepository {
     DateTime? readingDate,
     String? photoPath,
     String? note,
+    bool isEstimate = false,
   }) async {
     final date = dayStart(readingDate ?? DateTime.now());
 
@@ -393,6 +399,8 @@ class BillingRepository {
             : Value(newMeterBase),
         photoPath: photoPath == null ? const Value.absent() : Value(photoPath),
         note: note == null ? const Value.absent() : Value(note),
+        // 估读→真实修正时必须翻转回 false；普通修正传 false 也保持真实态
+        isEstimate: Value(isEstimate),
       ));
       await recalcCurrentBill(contractId);
       return existing.id;
@@ -411,6 +419,7 @@ class BillingRepository {
           readingDate: date,
           photoPath: Value(photoPath),
           note: Value(note),
+          isEstimate: Value(isEstimate),
         ));
     await recalcCurrentBill(contractId);
     return id;
@@ -497,6 +506,7 @@ class BillingRepository {
                 periodEnd: period.periodEnd,
                 dueDate: period.dueDate,
                 contractTitle: contract.title,
+                isPartial: period.isPartial,
               );
             }).toList());
   }
@@ -518,6 +528,7 @@ class BillingRepository {
       periodEnd: period.periodEnd,
       dueDate: period.dueDate,
       contractTitle: contract.title,
+      isPartial: period.isPartial,
     );
   }
 
@@ -538,6 +549,7 @@ class BillingRepository {
       periodEnd: period.periodEnd,
       dueDate: period.dueDate,
       contractTitle: contract.title,
+      isPartial: period.isPartial,
     );
   }
 
@@ -553,13 +565,18 @@ class BillingRepository {
 
   /// 指定合同最近一条指定类型的抄表（不限账期，供录读数页显示"上期读数"）
   ///
+  /// F-10/F-11 用户定案「估读不推进基线」：估读行（is_estimate=true）只参与
+  /// 本期账单金额，不能当下期基线，否则误差会逐月累积。故此处过滤估读行。
+  ///
   /// 注意：同一天可能有多条抄表（补录/修正），不能 getSingleOrNull（多行会抛
   /// StateError: Too many elements）；readingDate 相同（dayStart 同值）时按
   /// createdAt、id 倒序兜底，保证取到最新一条。
   Future<MeterEvent?> latestMeter(int contractId, MeterKind kind) async {
     final rows = await (_db.select(_db.meterEvents)
           ..where((t) =>
-              t.contractId.equals(contractId) & t.kind.equalsValue(kind))
+              t.contractId.equals(contractId) &
+              t.kind.equalsValue(kind) &
+              t.isEstimate.equals(false))
           ..orderBy([
             (t) => OrderingTerm.desc(t.readingDate),
             (t) => OrderingTerm.desc(t.createdAt),
@@ -583,12 +600,15 @@ class BillingRepository {
   }
 
   /// 指定合同、指定表型、id 小于 [beforeId] 的最近一条抄表（首页异常检测用）
+  ///
+  /// F-10/F-11：同样排除估读行，异常对比只用真实读数。
   Future<MeterEvent?> meterBefore(
       int contractId, MeterKind kind, int beforeId) async {
     final rows = await (_db.select(_db.meterEvents)
           ..where((t) =>
               t.contractId.equals(contractId) &
               t.kind.equalsValue(kind) &
+              t.isEstimate.equals(false) &
               t.id.isSmallerOrEqualValue(beforeId - 1))
           ..orderBy([
             (t) => OrderingTerm.desc(t.readingDate),
@@ -624,12 +644,15 @@ class BillingRepository {
 
   // ============ 状态流转 ============
 
-  /// 标记已交（记录支付方式/备注/时间）
-  Future<void> markPaid(int billId, {String? payMethod, String? note}) async {
+  /// 标记已交（记录实付金额/支付方式/备注/时间）
+  Future<void> markPaid(int billId,
+      {String? payMethod, String? note, int? paidAmountCents}) async {
     await (_db.update(_db.bills)..where((t) => t.id.equals(billId))).write(
       BillsCompanion(
         status: const Value(BillDbStatus.paid),
         payMethod: Value(payMethod),
+        paidAmountCents:
+            paidAmountCents == null ? const Value.absent() : Value(paidAmountCents),
         note: note == null ? const Value.absent() : Value(note),
         paidAt: Value(DateTime.now()),
       ),

@@ -242,7 +242,7 @@ void main() {
       expect(raw.startsWith('\uFEFF'), isFalse);
       final map = jsonDecode(raw) as Map<String, dynamic>;
       expect(map['app'], 'RentBook');
-      expect(map['version'], 3);
+      expect(map['version'], db.schemaVersion);
       final tables = map['tables'] as Map<String, dynamic>;
       expect(tables.length, 13);
       expect((tables['contracts'] as List).length, 1);

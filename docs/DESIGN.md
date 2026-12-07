@@ -90,6 +90,7 @@ meter_events 读数事件（含换表例外）
   reading · prev_reading? · reading_date · period_id FK?
   event_type (normal/replace/estimate)
   replace_old_final? · replace_new_base?   # 换表：旧表止数+新表底数
+  is_estimate (估读标记：本期读数为估算值，下期仍以估读前的真实读数为基线)
   photo_path?                              # 读数照片（沙盒路径，可空）
 
 meter_photos 读数照片（一张读数可多角度多张）
@@ -103,7 +104,7 @@ billing_periods 账期
 bills 月账单
   id PK · period_id FK unique · status (upcoming/pending/paid/overdue)
   rent_cents · water_cents · elec_cents · fixed_cents · adjust_cents
-  total_cents · pay_method? · paid_at? · note? · proof_path?（转账/打款截图）
+  total_cents · paid_amount_cents?（实付金额，null=未记录，可≠total） · pay_method? · paid_at? · note? · proof_path?（转账/打款截图）
   （设计稿曾规划 imported 标记列，M7 实现未加：历史导入的账单交租日在过去或已交，天然不进未来提醒计划）
 
 bill_splits 分摊结果（快照，规则变更不影响历史）
@@ -125,7 +126,7 @@ app_settings KV 设置（通知开关/时间/提前天数组合等）
 3. **折算**：非整月账期 `rent = monthly_rent × 实际天数 ÷ 30`（分母固定 30，文档约定）；固定项同样折算；水电按实际用量不折算。
 4. **状态机**：`upcoming`（预生成占位）→ 录读数 → `pending`；交租日次日 0 点未交 → `overdue`；标记支付 → `paid`（记录实付/方式/时间）。逾期每日提醒在标记 paid 时全部取消。
 5. **补录修正**：对已生成账单的期间补录/修改读数 → 重算该账单（update 而非 insert），不跨月重复计费。读数录错走同一路径（改读数→自动重算）；**不提供「手工修正金额」的调整类型**——手动调整仅限减免（减少应付）/补收（增加应付）两类（adjustment_amount 带方向），保证金额永远与读数一致、可追溯。
-6. **换表**：`reading < prev` 时弹例外流程；记录 `replace_old_final`（旧表止数，用于结算旧表尾款）与 `replace_new_base`；本期用量 = `reading − replace_new_base`。
+6. **换表/估读**：`reading < prev` 时弹例外流程二选一——① 换表：记录 `replace_old_final`（旧表止数，用于结算旧表尾款）与 `replace_new_base`，本期用量 = `reading − replace_new_base`；② 估读：用户输入 ≥ 基线的估算读数，本期用量按估读值计算并置 `is_estimate=true`，**下期仍以估读前的真实读数为基线**（估读行不参与后续基线推导）。
 7. **异常检测**：本期用量 > 近 3 期均值 × 1.5 → 录入页实时提示 + 统计页图表 ！标记（P1）。
 8. **分摊**：合同 `rent_mode=solo`（整租）时跳过分摊计算，账单全额计入个人支出；`shared` 时水/电各自独立按 mode 计算；`ratio` 模式校验合计 = 100%；`fixed` 模式校验合计 ≤ 当期该项费用，余量默认归属用户本人；结果快照进 `bill_splits`。分摊只影响「我的应付」，不改账单总额。**室友名单初始为空，由用户手动添加**；无室友时不产生分摊明细。
 9. **支付凭证**：标记已交时可附加转账/打款截图（可选），存 `payment_proofs`（本机 Documents/proofs/ + iCloud 备份）；账单详情可预览/补传/更换；仅存档备查，不做 OCR 识别。

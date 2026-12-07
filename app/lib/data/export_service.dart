@@ -177,6 +177,7 @@ class ExportService {
       periodEnd: period.periodEnd,
       dueDate: period.dueDate,
       contractTitle: contract.title,
+      isPartial: period.isPartial,
     );
   }
 

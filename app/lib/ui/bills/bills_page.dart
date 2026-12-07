@@ -545,6 +545,24 @@ class _BillCard extends StatelessWidget {
                     style: TextStyle(fontSize: 11, color: meta.$3),
                   ),
                 ),
+                // F-15 非整月徽章（首期/衔接期，房租按天折算）
+                if (view.isPartial) ...[
+                  const SizedBox(height: 4),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: appPalette(context, PaletteSlot.badgeGreyBg),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      '非整月',
+                      style: TextStyle(
+                          fontSize: 11,
+                          color: appPalette(context, PaletteSlot.textSecondary)),
+                    ),
+                  ),
+                ],
               ],
             ),
           ],

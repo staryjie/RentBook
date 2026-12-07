@@ -119,6 +119,7 @@ class MeterEvents extends Table {
   RealColumn get previousReading => real()(); // 上期读数
   RealColumn get newMeterBase => real().nullable()(); // 换表时新表底数
   DateTimeColumn get readingDate => dateTime()(); // 抄表日
+  BoolColumn get isEstimate => boolean().withDefault(const Constant(false))(); // F-10/F-11 估读标记
   TextColumn get photoPath => text().nullable()(); // 主照片（含水印）
   TextColumn get note => text().nullable()();
   DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
@@ -144,6 +145,7 @@ class BillingPeriods extends Table {
   DateTimeColumn get periodEnd => dateTime()(); // 本交租日 24:00
   DateTimeColumn get dueDate => dateTime()(); // 交租日
   BoolColumn get generated => boolean().withDefault(const Constant(false))(); // 已生成账单
+  BoolColumn get isPartial => boolean().withDefault(const Constant(false))(); // F-15 非整月标志
   DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
 }
 
@@ -158,6 +160,7 @@ class Bills extends Table {
   IntColumn get fixedCents => integer().withDefault(const Constant(0))(); // 已启用固定项合计
   IntColumn get adjustCents => integer().withDefault(const Constant(0))(); // 手动调整（减免- 补收+）
   IntColumn get totalCents => integer()(); // 合计
+  IntColumn get paidAmountCents => integer().nullable()(); // F-16 实付金额（null=未记录）
   TextColumn get status => textEnum<BillDbStatus>()(); // upcoming/pending/paid/overdue
   TextColumn get payMethod => text().nullable()(); // 支付方式
   TextColumn get proofPath => text().nullable()(); // 转账/打款截图（可选）
@@ -220,7 +223,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(super.e);
 
   @override
-  int get schemaVersion => 3;
+  int get schemaVersion => 4;
 
   // ============ 合同 CRUD ============
   //
@@ -299,6 +302,12 @@ class AppDatabase extends _$AppDatabase {
             await m.addColumn(contracts, contracts.rentMode);
             await m.addColumn(contracts, contracts.depositPaidDate);
             await m.createTable(paymentDayHistory);
+          }
+          // v3 → v4：估读标记 / 非整月标志 / 实付金额
+          if (from < 4) {
+            await m.addColumn(meterEvents, meterEvents.isEstimate);
+            await m.addColumn(billingPeriods, billingPeriods.isPartial);
+            await m.addColumn(bills, bills.paidAmountCents);
           }
         },
       );

@@ -2684,6 +2684,16 @@ class $MeterEventsTable extends MeterEvents
   late final GeneratedColumn<DateTime> readingDate = GeneratedColumn<DateTime>(
       'reading_date', aliasedName, false,
       type: DriftSqlType.dateTime, requiredDuringInsert: true);
+  static const VerificationMeta _isEstimateMeta =
+      const VerificationMeta('isEstimate');
+  @override
+  late final GeneratedColumn<bool> isEstimate = GeneratedColumn<bool>(
+      'is_estimate', aliasedName, false,
+      type: DriftSqlType.bool,
+      requiredDuringInsert: false,
+      defaultConstraints:
+          GeneratedColumn.constraintIsAlways('CHECK ("is_estimate" IN (0, 1))'),
+      defaultValue: const Constant(false));
   static const VerificationMeta _photoPathMeta =
       const VerificationMeta('photoPath');
   @override
@@ -2712,6 +2722,7 @@ class $MeterEventsTable extends MeterEvents
         previousReading,
         newMeterBase,
         readingDate,
+        isEstimate,
         photoPath,
         note,
         createdAt
@@ -2766,6 +2777,12 @@ class $MeterEventsTable extends MeterEvents
     } else if (isInserting) {
       context.missing(_readingDateMeta);
     }
+    if (data.containsKey('is_estimate')) {
+      context.handle(
+          _isEstimateMeta,
+          isEstimate.isAcceptableOrUnknown(
+              data['is_estimate']!, _isEstimateMeta));
+    }
     if (data.containsKey('photo_path')) {
       context.handle(_photoPathMeta,
           photoPath.isAcceptableOrUnknown(data['photo_path']!, _photoPathMeta));
@@ -2802,6 +2819,8 @@ class $MeterEventsTable extends MeterEvents
           .read(DriftSqlType.double, data['${effectivePrefix}new_meter_base']),
       readingDate: attachedDatabase.typeMapping
           .read(DriftSqlType.dateTime, data['${effectivePrefix}reading_date'])!,
+      isEstimate: attachedDatabase.typeMapping
+          .read(DriftSqlType.bool, data['${effectivePrefix}is_estimate'])!,
       photoPath: attachedDatabase.typeMapping
           .read(DriftSqlType.string, data['${effectivePrefix}photo_path']),
       note: attachedDatabase.typeMapping
@@ -2828,6 +2847,7 @@ class MeterEvent extends DataClass implements Insertable<MeterEvent> {
   final double previousReading;
   final double? newMeterBase;
   final DateTime readingDate;
+  final bool isEstimate;
   final String? photoPath;
   final String? note;
   final DateTime createdAt;
@@ -2839,6 +2859,7 @@ class MeterEvent extends DataClass implements Insertable<MeterEvent> {
       required this.previousReading,
       this.newMeterBase,
       required this.readingDate,
+      required this.isEstimate,
       this.photoPath,
       this.note,
       required this.createdAt});
@@ -2857,6 +2878,7 @@ class MeterEvent extends DataClass implements Insertable<MeterEvent> {
       map['new_meter_base'] = Variable<double>(newMeterBase);
     }
     map['reading_date'] = Variable<DateTime>(readingDate);
+    map['is_estimate'] = Variable<bool>(isEstimate);
     if (!nullToAbsent || photoPath != null) {
       map['photo_path'] = Variable<String>(photoPath);
     }
@@ -2878,6 +2900,7 @@ class MeterEvent extends DataClass implements Insertable<MeterEvent> {
           ? const Value.absent()
           : Value(newMeterBase),
       readingDate: Value(readingDate),
+      isEstimate: Value(isEstimate),
       photoPath: photoPath == null && nullToAbsent
           ? const Value.absent()
           : Value(photoPath),
@@ -2898,6 +2921,7 @@ class MeterEvent extends DataClass implements Insertable<MeterEvent> {
       previousReading: serializer.fromJson<double>(json['previousReading']),
       newMeterBase: serializer.fromJson<double?>(json['newMeterBase']),
       readingDate: serializer.fromJson<DateTime>(json['readingDate']),
+      isEstimate: serializer.fromJson<bool>(json['isEstimate']),
       photoPath: serializer.fromJson<String?>(json['photoPath']),
       note: serializer.fromJson<String?>(json['note']),
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
@@ -2915,6 +2939,7 @@ class MeterEvent extends DataClass implements Insertable<MeterEvent> {
       'previousReading': serializer.toJson<double>(previousReading),
       'newMeterBase': serializer.toJson<double?>(newMeterBase),
       'readingDate': serializer.toJson<DateTime>(readingDate),
+      'isEstimate': serializer.toJson<bool>(isEstimate),
       'photoPath': serializer.toJson<String?>(photoPath),
       'note': serializer.toJson<String?>(note),
       'createdAt': serializer.toJson<DateTime>(createdAt),
@@ -2929,6 +2954,7 @@ class MeterEvent extends DataClass implements Insertable<MeterEvent> {
           double? previousReading,
           Value<double?> newMeterBase = const Value.absent(),
           DateTime? readingDate,
+          bool? isEstimate,
           Value<String?> photoPath = const Value.absent(),
           Value<String?> note = const Value.absent(),
           DateTime? createdAt}) =>
@@ -2941,6 +2967,7 @@ class MeterEvent extends DataClass implements Insertable<MeterEvent> {
         newMeterBase:
             newMeterBase.present ? newMeterBase.value : this.newMeterBase,
         readingDate: readingDate ?? this.readingDate,
+        isEstimate: isEstimate ?? this.isEstimate,
         photoPath: photoPath.present ? photoPath.value : this.photoPath,
         note: note.present ? note.value : this.note,
         createdAt: createdAt ?? this.createdAt,
@@ -2960,6 +2987,8 @@ class MeterEvent extends DataClass implements Insertable<MeterEvent> {
           : this.newMeterBase,
       readingDate:
           data.readingDate.present ? data.readingDate.value : this.readingDate,
+      isEstimate:
+          data.isEstimate.present ? data.isEstimate.value : this.isEstimate,
       photoPath: data.photoPath.present ? data.photoPath.value : this.photoPath,
       note: data.note.present ? data.note.value : this.note,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
@@ -2976,6 +3005,7 @@ class MeterEvent extends DataClass implements Insertable<MeterEvent> {
           ..write('previousReading: $previousReading, ')
           ..write('newMeterBase: $newMeterBase, ')
           ..write('readingDate: $readingDate, ')
+          ..write('isEstimate: $isEstimate, ')
           ..write('photoPath: $photoPath, ')
           ..write('note: $note, ')
           ..write('createdAt: $createdAt')
@@ -2984,8 +3014,18 @@ class MeterEvent extends DataClass implements Insertable<MeterEvent> {
   }
 
   @override
-  int get hashCode => Object.hash(id, contractId, kind, reading,
-      previousReading, newMeterBase, readingDate, photoPath, note, createdAt);
+  int get hashCode => Object.hash(
+      id,
+      contractId,
+      kind,
+      reading,
+      previousReading,
+      newMeterBase,
+      readingDate,
+      isEstimate,
+      photoPath,
+      note,
+      createdAt);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -2997,6 +3037,7 @@ class MeterEvent extends DataClass implements Insertable<MeterEvent> {
           other.previousReading == this.previousReading &&
           other.newMeterBase == this.newMeterBase &&
           other.readingDate == this.readingDate &&
+          other.isEstimate == this.isEstimate &&
           other.photoPath == this.photoPath &&
           other.note == this.note &&
           other.createdAt == this.createdAt);
@@ -3010,6 +3051,7 @@ class MeterEventsCompanion extends UpdateCompanion<MeterEvent> {
   final Value<double> previousReading;
   final Value<double?> newMeterBase;
   final Value<DateTime> readingDate;
+  final Value<bool> isEstimate;
   final Value<String?> photoPath;
   final Value<String?> note;
   final Value<DateTime> createdAt;
@@ -3021,6 +3063,7 @@ class MeterEventsCompanion extends UpdateCompanion<MeterEvent> {
     this.previousReading = const Value.absent(),
     this.newMeterBase = const Value.absent(),
     this.readingDate = const Value.absent(),
+    this.isEstimate = const Value.absent(),
     this.photoPath = const Value.absent(),
     this.note = const Value.absent(),
     this.createdAt = const Value.absent(),
@@ -3033,6 +3076,7 @@ class MeterEventsCompanion extends UpdateCompanion<MeterEvent> {
     required double previousReading,
     this.newMeterBase = const Value.absent(),
     required DateTime readingDate,
+    this.isEstimate = const Value.absent(),
     this.photoPath = const Value.absent(),
     this.note = const Value.absent(),
     this.createdAt = const Value.absent(),
@@ -3049,6 +3093,7 @@ class MeterEventsCompanion extends UpdateCompanion<MeterEvent> {
     Expression<double>? previousReading,
     Expression<double>? newMeterBase,
     Expression<DateTime>? readingDate,
+    Expression<bool>? isEstimate,
     Expression<String>? photoPath,
     Expression<String>? note,
     Expression<DateTime>? createdAt,
@@ -3061,6 +3106,7 @@ class MeterEventsCompanion extends UpdateCompanion<MeterEvent> {
       if (previousReading != null) 'previous_reading': previousReading,
       if (newMeterBase != null) 'new_meter_base': newMeterBase,
       if (readingDate != null) 'reading_date': readingDate,
+      if (isEstimate != null) 'is_estimate': isEstimate,
       if (photoPath != null) 'photo_path': photoPath,
       if (note != null) 'note': note,
       if (createdAt != null) 'created_at': createdAt,
@@ -3075,6 +3121,7 @@ class MeterEventsCompanion extends UpdateCompanion<MeterEvent> {
       Value<double>? previousReading,
       Value<double?>? newMeterBase,
       Value<DateTime>? readingDate,
+      Value<bool>? isEstimate,
       Value<String?>? photoPath,
       Value<String?>? note,
       Value<DateTime>? createdAt}) {
@@ -3086,6 +3133,7 @@ class MeterEventsCompanion extends UpdateCompanion<MeterEvent> {
       previousReading: previousReading ?? this.previousReading,
       newMeterBase: newMeterBase ?? this.newMeterBase,
       readingDate: readingDate ?? this.readingDate,
+      isEstimate: isEstimate ?? this.isEstimate,
       photoPath: photoPath ?? this.photoPath,
       note: note ?? this.note,
       createdAt: createdAt ?? this.createdAt,
@@ -3117,6 +3165,9 @@ class MeterEventsCompanion extends UpdateCompanion<MeterEvent> {
     if (readingDate.present) {
       map['reading_date'] = Variable<DateTime>(readingDate.value);
     }
+    if (isEstimate.present) {
+      map['is_estimate'] = Variable<bool>(isEstimate.value);
+    }
     if (photoPath.present) {
       map['photo_path'] = Variable<String>(photoPath.value);
     }
@@ -3139,6 +3190,7 @@ class MeterEventsCompanion extends UpdateCompanion<MeterEvent> {
           ..write('previousReading: $previousReading, ')
           ..write('newMeterBase: $newMeterBase, ')
           ..write('readingDate: $readingDate, ')
+          ..write('isEstimate: $isEstimate, ')
           ..write('photoPath: $photoPath, ')
           ..write('note: $note, ')
           ..write('createdAt: $createdAt')
@@ -3548,6 +3600,16 @@ class $BillingPeriodsTable extends BillingPeriods
       defaultConstraints:
           GeneratedColumn.constraintIsAlways('CHECK ("generated" IN (0, 1))'),
       defaultValue: const Constant(false));
+  static const VerificationMeta _isPartialMeta =
+      const VerificationMeta('isPartial');
+  @override
+  late final GeneratedColumn<bool> isPartial = GeneratedColumn<bool>(
+      'is_partial', aliasedName, false,
+      type: DriftSqlType.bool,
+      requiredDuringInsert: false,
+      defaultConstraints:
+          GeneratedColumn.constraintIsAlways('CHECK ("is_partial" IN (0, 1))'),
+      defaultValue: const Constant(false));
   static const VerificationMeta _createdAtMeta =
       const VerificationMeta('createdAt');
   @override
@@ -3557,8 +3619,16 @@ class $BillingPeriodsTable extends BillingPeriods
       requiredDuringInsert: false,
       defaultValue: currentDateAndTime);
   @override
-  List<GeneratedColumn> get $columns =>
-      [id, contractId, periodStart, periodEnd, dueDate, generated, createdAt];
+  List<GeneratedColumn> get $columns => [
+        id,
+        contractId,
+        periodStart,
+        periodEnd,
+        dueDate,
+        generated,
+        isPartial,
+        createdAt
+      ];
   @override
   String get aliasedName => _alias ?? actualTableName;
   @override
@@ -3604,6 +3674,10 @@ class $BillingPeriodsTable extends BillingPeriods
       context.handle(_generatedMeta,
           generated.isAcceptableOrUnknown(data['generated']!, _generatedMeta));
     }
+    if (data.containsKey('is_partial')) {
+      context.handle(_isPartialMeta,
+          isPartial.isAcceptableOrUnknown(data['is_partial']!, _isPartialMeta));
+    }
     if (data.containsKey('created_at')) {
       context.handle(_createdAtMeta,
           createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta));
@@ -3629,6 +3703,8 @@ class $BillingPeriodsTable extends BillingPeriods
           .read(DriftSqlType.dateTime, data['${effectivePrefix}due_date'])!,
       generated: attachedDatabase.typeMapping
           .read(DriftSqlType.bool, data['${effectivePrefix}generated'])!,
+      isPartial: attachedDatabase.typeMapping
+          .read(DriftSqlType.bool, data['${effectivePrefix}is_partial'])!,
       createdAt: attachedDatabase.typeMapping
           .read(DriftSqlType.dateTime, data['${effectivePrefix}created_at'])!,
     );
@@ -3647,6 +3723,7 @@ class BillingPeriod extends DataClass implements Insertable<BillingPeriod> {
   final DateTime periodEnd;
   final DateTime dueDate;
   final bool generated;
+  final bool isPartial;
   final DateTime createdAt;
   const BillingPeriod(
       {required this.id,
@@ -3655,6 +3732,7 @@ class BillingPeriod extends DataClass implements Insertable<BillingPeriod> {
       required this.periodEnd,
       required this.dueDate,
       required this.generated,
+      required this.isPartial,
       required this.createdAt});
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -3665,6 +3743,7 @@ class BillingPeriod extends DataClass implements Insertable<BillingPeriod> {
     map['period_end'] = Variable<DateTime>(periodEnd);
     map['due_date'] = Variable<DateTime>(dueDate);
     map['generated'] = Variable<bool>(generated);
+    map['is_partial'] = Variable<bool>(isPartial);
     map['created_at'] = Variable<DateTime>(createdAt);
     return map;
   }
@@ -3677,6 +3756,7 @@ class BillingPeriod extends DataClass implements Insertable<BillingPeriod> {
       periodEnd: Value(periodEnd),
       dueDate: Value(dueDate),
       generated: Value(generated),
+      isPartial: Value(isPartial),
       createdAt: Value(createdAt),
     );
   }
@@ -3691,6 +3771,7 @@ class BillingPeriod extends DataClass implements Insertable<BillingPeriod> {
       periodEnd: serializer.fromJson<DateTime>(json['periodEnd']),
       dueDate: serializer.fromJson<DateTime>(json['dueDate']),
       generated: serializer.fromJson<bool>(json['generated']),
+      isPartial: serializer.fromJson<bool>(json['isPartial']),
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
     );
   }
@@ -3704,6 +3785,7 @@ class BillingPeriod extends DataClass implements Insertable<BillingPeriod> {
       'periodEnd': serializer.toJson<DateTime>(periodEnd),
       'dueDate': serializer.toJson<DateTime>(dueDate),
       'generated': serializer.toJson<bool>(generated),
+      'isPartial': serializer.toJson<bool>(isPartial),
       'createdAt': serializer.toJson<DateTime>(createdAt),
     };
   }
@@ -3715,6 +3797,7 @@ class BillingPeriod extends DataClass implements Insertable<BillingPeriod> {
           DateTime? periodEnd,
           DateTime? dueDate,
           bool? generated,
+          bool? isPartial,
           DateTime? createdAt}) =>
       BillingPeriod(
         id: id ?? this.id,
@@ -3723,6 +3806,7 @@ class BillingPeriod extends DataClass implements Insertable<BillingPeriod> {
         periodEnd: periodEnd ?? this.periodEnd,
         dueDate: dueDate ?? this.dueDate,
         generated: generated ?? this.generated,
+        isPartial: isPartial ?? this.isPartial,
         createdAt: createdAt ?? this.createdAt,
       );
   BillingPeriod copyWithCompanion(BillingPeriodsCompanion data) {
@@ -3735,6 +3819,7 @@ class BillingPeriod extends DataClass implements Insertable<BillingPeriod> {
       periodEnd: data.periodEnd.present ? data.periodEnd.value : this.periodEnd,
       dueDate: data.dueDate.present ? data.dueDate.value : this.dueDate,
       generated: data.generated.present ? data.generated.value : this.generated,
+      isPartial: data.isPartial.present ? data.isPartial.value : this.isPartial,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
     );
   }
@@ -3748,14 +3833,15 @@ class BillingPeriod extends DataClass implements Insertable<BillingPeriod> {
           ..write('periodEnd: $periodEnd, ')
           ..write('dueDate: $dueDate, ')
           ..write('generated: $generated, ')
+          ..write('isPartial: $isPartial, ')
           ..write('createdAt: $createdAt')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode => Object.hash(
-      id, contractId, periodStart, periodEnd, dueDate, generated, createdAt);
+  int get hashCode => Object.hash(id, contractId, periodStart, periodEnd,
+      dueDate, generated, isPartial, createdAt);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -3766,6 +3852,7 @@ class BillingPeriod extends DataClass implements Insertable<BillingPeriod> {
           other.periodEnd == this.periodEnd &&
           other.dueDate == this.dueDate &&
           other.generated == this.generated &&
+          other.isPartial == this.isPartial &&
           other.createdAt == this.createdAt);
 }
 
@@ -3776,6 +3863,7 @@ class BillingPeriodsCompanion extends UpdateCompanion<BillingPeriod> {
   final Value<DateTime> periodEnd;
   final Value<DateTime> dueDate;
   final Value<bool> generated;
+  final Value<bool> isPartial;
   final Value<DateTime> createdAt;
   const BillingPeriodsCompanion({
     this.id = const Value.absent(),
@@ -3784,6 +3872,7 @@ class BillingPeriodsCompanion extends UpdateCompanion<BillingPeriod> {
     this.periodEnd = const Value.absent(),
     this.dueDate = const Value.absent(),
     this.generated = const Value.absent(),
+    this.isPartial = const Value.absent(),
     this.createdAt = const Value.absent(),
   });
   BillingPeriodsCompanion.insert({
@@ -3793,6 +3882,7 @@ class BillingPeriodsCompanion extends UpdateCompanion<BillingPeriod> {
     required DateTime periodEnd,
     required DateTime dueDate,
     this.generated = const Value.absent(),
+    this.isPartial = const Value.absent(),
     this.createdAt = const Value.absent(),
   })  : contractId = Value(contractId),
         periodStart = Value(periodStart),
@@ -3805,6 +3895,7 @@ class BillingPeriodsCompanion extends UpdateCompanion<BillingPeriod> {
     Expression<DateTime>? periodEnd,
     Expression<DateTime>? dueDate,
     Expression<bool>? generated,
+    Expression<bool>? isPartial,
     Expression<DateTime>? createdAt,
   }) {
     return RawValuesInsertable({
@@ -3814,6 +3905,7 @@ class BillingPeriodsCompanion extends UpdateCompanion<BillingPeriod> {
       if (periodEnd != null) 'period_end': periodEnd,
       if (dueDate != null) 'due_date': dueDate,
       if (generated != null) 'generated': generated,
+      if (isPartial != null) 'is_partial': isPartial,
       if (createdAt != null) 'created_at': createdAt,
     });
   }
@@ -3825,6 +3917,7 @@ class BillingPeriodsCompanion extends UpdateCompanion<BillingPeriod> {
       Value<DateTime>? periodEnd,
       Value<DateTime>? dueDate,
       Value<bool>? generated,
+      Value<bool>? isPartial,
       Value<DateTime>? createdAt}) {
     return BillingPeriodsCompanion(
       id: id ?? this.id,
@@ -3833,6 +3926,7 @@ class BillingPeriodsCompanion extends UpdateCompanion<BillingPeriod> {
       periodEnd: periodEnd ?? this.periodEnd,
       dueDate: dueDate ?? this.dueDate,
       generated: generated ?? this.generated,
+      isPartial: isPartial ?? this.isPartial,
       createdAt: createdAt ?? this.createdAt,
     );
   }
@@ -3858,6 +3952,9 @@ class BillingPeriodsCompanion extends UpdateCompanion<BillingPeriod> {
     if (generated.present) {
       map['generated'] = Variable<bool>(generated.value);
     }
+    if (isPartial.present) {
+      map['is_partial'] = Variable<bool>(isPartial.value);
+    }
     if (createdAt.present) {
       map['created_at'] = Variable<DateTime>(createdAt.value);
     }
@@ -3873,6 +3970,7 @@ class BillingPeriodsCompanion extends UpdateCompanion<BillingPeriod> {
           ..write('periodEnd: $periodEnd, ')
           ..write('dueDate: $dueDate, ')
           ..write('generated: $generated, ')
+          ..write('isPartial: $isPartial, ')
           ..write('createdAt: $createdAt')
           ..write(')'))
         .toString();
@@ -3955,6 +4053,12 @@ class $BillsTable extends Bills with TableInfo<$BillsTable, Bill> {
   late final GeneratedColumn<int> totalCents = GeneratedColumn<int>(
       'total_cents', aliasedName, false,
       type: DriftSqlType.int, requiredDuringInsert: true);
+  static const VerificationMeta _paidAmountCentsMeta =
+      const VerificationMeta('paidAmountCents');
+  @override
+  late final GeneratedColumn<int> paidAmountCents = GeneratedColumn<int>(
+      'paid_amount_cents', aliasedName, true,
+      type: DriftSqlType.int, requiredDuringInsert: false);
   static const VerificationMeta _statusMeta = const VerificationMeta('status');
   @override
   late final GeneratedColumnWithTypeConverter<BillDbStatus, String> status =
@@ -4002,6 +4106,7 @@ class $BillsTable extends Bills with TableInfo<$BillsTable, Bill> {
         fixedCents,
         adjustCents,
         totalCents,
+        paidAmountCents,
         status,
         payMethod,
         proofPath,
@@ -4072,6 +4177,12 @@ class $BillsTable extends Bills with TableInfo<$BillsTable, Bill> {
     } else if (isInserting) {
       context.missing(_totalCentsMeta);
     }
+    if (data.containsKey('paid_amount_cents')) {
+      context.handle(
+          _paidAmountCentsMeta,
+          paidAmountCents.isAcceptableOrUnknown(
+              data['paid_amount_cents']!, _paidAmountCentsMeta));
+    }
     context.handle(_statusMeta, const VerificationResult.success());
     if (data.containsKey('pay_method')) {
       context.handle(_payMethodMeta,
@@ -4120,6 +4231,8 @@ class $BillsTable extends Bills with TableInfo<$BillsTable, Bill> {
           .read(DriftSqlType.int, data['${effectivePrefix}adjust_cents'])!,
       totalCents: attachedDatabase.typeMapping
           .read(DriftSqlType.int, data['${effectivePrefix}total_cents'])!,
+      paidAmountCents: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}paid_amount_cents']),
       status: $BillsTable.$converterstatus.fromSql(attachedDatabase.typeMapping
           .read(DriftSqlType.string, data['${effectivePrefix}status'])!),
       payMethod: attachedDatabase.typeMapping
@@ -4154,6 +4267,7 @@ class Bill extends DataClass implements Insertable<Bill> {
   final int fixedCents;
   final int adjustCents;
   final int totalCents;
+  final int? paidAmountCents;
   final BillDbStatus status;
   final String? payMethod;
   final String? proofPath;
@@ -4170,6 +4284,7 @@ class Bill extends DataClass implements Insertable<Bill> {
       required this.fixedCents,
       required this.adjustCents,
       required this.totalCents,
+      this.paidAmountCents,
       required this.status,
       this.payMethod,
       this.proofPath,
@@ -4188,6 +4303,9 @@ class Bill extends DataClass implements Insertable<Bill> {
     map['fixed_cents'] = Variable<int>(fixedCents);
     map['adjust_cents'] = Variable<int>(adjustCents);
     map['total_cents'] = Variable<int>(totalCents);
+    if (!nullToAbsent || paidAmountCents != null) {
+      map['paid_amount_cents'] = Variable<int>(paidAmountCents);
+    }
     {
       map['status'] =
           Variable<String>($BillsTable.$converterstatus.toSql(status));
@@ -4219,6 +4337,9 @@ class Bill extends DataClass implements Insertable<Bill> {
       fixedCents: Value(fixedCents),
       adjustCents: Value(adjustCents),
       totalCents: Value(totalCents),
+      paidAmountCents: paidAmountCents == null && nullToAbsent
+          ? const Value.absent()
+          : Value(paidAmountCents),
       status: Value(status),
       payMethod: payMethod == null && nullToAbsent
           ? const Value.absent()
@@ -4246,6 +4367,7 @@ class Bill extends DataClass implements Insertable<Bill> {
       fixedCents: serializer.fromJson<int>(json['fixedCents']),
       adjustCents: serializer.fromJson<int>(json['adjustCents']),
       totalCents: serializer.fromJson<int>(json['totalCents']),
+      paidAmountCents: serializer.fromJson<int?>(json['paidAmountCents']),
       status: $BillsTable.$converterstatus
           .fromJson(serializer.fromJson<String>(json['status'])),
       payMethod: serializer.fromJson<String?>(json['payMethod']),
@@ -4268,6 +4390,7 @@ class Bill extends DataClass implements Insertable<Bill> {
       'fixedCents': serializer.toJson<int>(fixedCents),
       'adjustCents': serializer.toJson<int>(adjustCents),
       'totalCents': serializer.toJson<int>(totalCents),
+      'paidAmountCents': serializer.toJson<int?>(paidAmountCents),
       'status': serializer
           .toJson<String>($BillsTable.$converterstatus.toJson(status)),
       'payMethod': serializer.toJson<String?>(payMethod),
@@ -4288,6 +4411,7 @@ class Bill extends DataClass implements Insertable<Bill> {
           int? fixedCents,
           int? adjustCents,
           int? totalCents,
+          Value<int?> paidAmountCents = const Value.absent(),
           BillDbStatus? status,
           Value<String?> payMethod = const Value.absent(),
           Value<String?> proofPath = const Value.absent(),
@@ -4304,6 +4428,9 @@ class Bill extends DataClass implements Insertable<Bill> {
         fixedCents: fixedCents ?? this.fixedCents,
         adjustCents: adjustCents ?? this.adjustCents,
         totalCents: totalCents ?? this.totalCents,
+        paidAmountCents: paidAmountCents.present
+            ? paidAmountCents.value
+            : this.paidAmountCents,
         status: status ?? this.status,
         payMethod: payMethod.present ? payMethod.value : this.payMethod,
         proofPath: proofPath.present ? proofPath.value : this.proofPath,
@@ -4327,6 +4454,9 @@ class Bill extends DataClass implements Insertable<Bill> {
           data.adjustCents.present ? data.adjustCents.value : this.adjustCents,
       totalCents:
           data.totalCents.present ? data.totalCents.value : this.totalCents,
+      paidAmountCents: data.paidAmountCents.present
+          ? data.paidAmountCents.value
+          : this.paidAmountCents,
       status: data.status.present ? data.status.value : this.status,
       payMethod: data.payMethod.present ? data.payMethod.value : this.payMethod,
       proofPath: data.proofPath.present ? data.proofPath.value : this.proofPath,
@@ -4348,6 +4478,7 @@ class Bill extends DataClass implements Insertable<Bill> {
           ..write('fixedCents: $fixedCents, ')
           ..write('adjustCents: $adjustCents, ')
           ..write('totalCents: $totalCents, ')
+          ..write('paidAmountCents: $paidAmountCents, ')
           ..write('status: $status, ')
           ..write('payMethod: $payMethod, ')
           ..write('proofPath: $proofPath, ')
@@ -4369,6 +4500,7 @@ class Bill extends DataClass implements Insertable<Bill> {
       fixedCents,
       adjustCents,
       totalCents,
+      paidAmountCents,
       status,
       payMethod,
       proofPath,
@@ -4388,6 +4520,7 @@ class Bill extends DataClass implements Insertable<Bill> {
           other.fixedCents == this.fixedCents &&
           other.adjustCents == this.adjustCents &&
           other.totalCents == this.totalCents &&
+          other.paidAmountCents == this.paidAmountCents &&
           other.status == this.status &&
           other.payMethod == this.payMethod &&
           other.proofPath == this.proofPath &&
@@ -4406,6 +4539,7 @@ class BillsCompanion extends UpdateCompanion<Bill> {
   final Value<int> fixedCents;
   final Value<int> adjustCents;
   final Value<int> totalCents;
+  final Value<int?> paidAmountCents;
   final Value<BillDbStatus> status;
   final Value<String?> payMethod;
   final Value<String?> proofPath;
@@ -4422,6 +4556,7 @@ class BillsCompanion extends UpdateCompanion<Bill> {
     this.fixedCents = const Value.absent(),
     this.adjustCents = const Value.absent(),
     this.totalCents = const Value.absent(),
+    this.paidAmountCents = const Value.absent(),
     this.status = const Value.absent(),
     this.payMethod = const Value.absent(),
     this.proofPath = const Value.absent(),
@@ -4439,6 +4574,7 @@ class BillsCompanion extends UpdateCompanion<Bill> {
     this.fixedCents = const Value.absent(),
     this.adjustCents = const Value.absent(),
     required int totalCents,
+    this.paidAmountCents = const Value.absent(),
     required BillDbStatus status,
     this.payMethod = const Value.absent(),
     this.proofPath = const Value.absent(),
@@ -4460,6 +4596,7 @@ class BillsCompanion extends UpdateCompanion<Bill> {
     Expression<int>? fixedCents,
     Expression<int>? adjustCents,
     Expression<int>? totalCents,
+    Expression<int>? paidAmountCents,
     Expression<String>? status,
     Expression<String>? payMethod,
     Expression<String>? proofPath,
@@ -4477,6 +4614,7 @@ class BillsCompanion extends UpdateCompanion<Bill> {
       if (fixedCents != null) 'fixed_cents': fixedCents,
       if (adjustCents != null) 'adjust_cents': adjustCents,
       if (totalCents != null) 'total_cents': totalCents,
+      if (paidAmountCents != null) 'paid_amount_cents': paidAmountCents,
       if (status != null) 'status': status,
       if (payMethod != null) 'pay_method': payMethod,
       if (proofPath != null) 'proof_path': proofPath,
@@ -4496,6 +4634,7 @@ class BillsCompanion extends UpdateCompanion<Bill> {
       Value<int>? fixedCents,
       Value<int>? adjustCents,
       Value<int>? totalCents,
+      Value<int?>? paidAmountCents,
       Value<BillDbStatus>? status,
       Value<String?>? payMethod,
       Value<String?>? proofPath,
@@ -4512,6 +4651,7 @@ class BillsCompanion extends UpdateCompanion<Bill> {
       fixedCents: fixedCents ?? this.fixedCents,
       adjustCents: adjustCents ?? this.adjustCents,
       totalCents: totalCents ?? this.totalCents,
+      paidAmountCents: paidAmountCents ?? this.paidAmountCents,
       status: status ?? this.status,
       payMethod: payMethod ?? this.payMethod,
       proofPath: proofPath ?? this.proofPath,
@@ -4551,6 +4691,9 @@ class BillsCompanion extends UpdateCompanion<Bill> {
     if (totalCents.present) {
       map['total_cents'] = Variable<int>(totalCents.value);
     }
+    if (paidAmountCents.present) {
+      map['paid_amount_cents'] = Variable<int>(paidAmountCents.value);
+    }
     if (status.present) {
       map['status'] =
           Variable<String>($BillsTable.$converterstatus.toSql(status.value));
@@ -4585,6 +4728,7 @@ class BillsCompanion extends UpdateCompanion<Bill> {
           ..write('fixedCents: $fixedCents, ')
           ..write('adjustCents: $adjustCents, ')
           ..write('totalCents: $totalCents, ')
+          ..write('paidAmountCents: $paidAmountCents, ')
           ..write('status: $status, ')
           ..write('payMethod: $payMethod, ')
           ..write('proofPath: $proofPath, ')
@@ -8178,6 +8322,7 @@ typedef $$MeterEventsTableCreateCompanionBuilder = MeterEventsCompanion
   required double previousReading,
   Value<double?> newMeterBase,
   required DateTime readingDate,
+  Value<bool> isEstimate,
   Value<String?> photoPath,
   Value<String?> note,
   Value<DateTime> createdAt,
@@ -8191,6 +8336,7 @@ typedef $$MeterEventsTableUpdateCompanionBuilder = MeterEventsCompanion
   Value<double> previousReading,
   Value<double?> newMeterBase,
   Value<DateTime> readingDate,
+  Value<bool> isEstimate,
   Value<String?> photoPath,
   Value<String?> note,
   Value<DateTime> createdAt,
@@ -8258,6 +8404,9 @@ class $$MeterEventsTableFilterComposer
 
   ColumnFilters<DateTime> get readingDate => $composableBuilder(
       column: $table.readingDate, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<bool> get isEstimate => $composableBuilder(
+      column: $table.isEstimate, builder: (column) => ColumnFilters(column));
 
   ColumnFilters<String> get photoPath => $composableBuilder(
       column: $table.photoPath, builder: (column) => ColumnFilters(column));
@@ -8339,6 +8488,9 @@ class $$MeterEventsTableOrderingComposer
   ColumnOrderings<DateTime> get readingDate => $composableBuilder(
       column: $table.readingDate, builder: (column) => ColumnOrderings(column));
 
+  ColumnOrderings<bool> get isEstimate => $composableBuilder(
+      column: $table.isEstimate, builder: (column) => ColumnOrderings(column));
+
   ColumnOrderings<String> get photoPath => $composableBuilder(
       column: $table.photoPath, builder: (column) => ColumnOrderings(column));
 
@@ -8395,6 +8547,9 @@ class $$MeterEventsTableAnnotationComposer
 
   GeneratedColumn<DateTime> get readingDate => $composableBuilder(
       column: $table.readingDate, builder: (column) => column);
+
+  GeneratedColumn<bool> get isEstimate => $composableBuilder(
+      column: $table.isEstimate, builder: (column) => column);
 
   GeneratedColumn<String> get photoPath =>
       $composableBuilder(column: $table.photoPath, builder: (column) => column);
@@ -8477,6 +8632,7 @@ class $$MeterEventsTableTableManager extends RootTableManager<
             Value<double> previousReading = const Value.absent(),
             Value<double?> newMeterBase = const Value.absent(),
             Value<DateTime> readingDate = const Value.absent(),
+            Value<bool> isEstimate = const Value.absent(),
             Value<String?> photoPath = const Value.absent(),
             Value<String?> note = const Value.absent(),
             Value<DateTime> createdAt = const Value.absent(),
@@ -8489,6 +8645,7 @@ class $$MeterEventsTableTableManager extends RootTableManager<
             previousReading: previousReading,
             newMeterBase: newMeterBase,
             readingDate: readingDate,
+            isEstimate: isEstimate,
             photoPath: photoPath,
             note: note,
             createdAt: createdAt,
@@ -8501,6 +8658,7 @@ class $$MeterEventsTableTableManager extends RootTableManager<
             required double previousReading,
             Value<double?> newMeterBase = const Value.absent(),
             required DateTime readingDate,
+            Value<bool> isEstimate = const Value.absent(),
             Value<String?> photoPath = const Value.absent(),
             Value<String?> note = const Value.absent(),
             Value<DateTime> createdAt = const Value.absent(),
@@ -8513,6 +8671,7 @@ class $$MeterEventsTableTableManager extends RootTableManager<
             previousReading: previousReading,
             newMeterBase: newMeterBase,
             readingDate: readingDate,
+            isEstimate: isEstimate,
             photoPath: photoPath,
             note: note,
             createdAt: createdAt,
@@ -8878,6 +9037,7 @@ typedef $$BillingPeriodsTableCreateCompanionBuilder = BillingPeriodsCompanion
   required DateTime periodEnd,
   required DateTime dueDate,
   Value<bool> generated,
+  Value<bool> isPartial,
   Value<DateTime> createdAt,
 });
 typedef $$BillingPeriodsTableUpdateCompanionBuilder = BillingPeriodsCompanion
@@ -8888,6 +9048,7 @@ typedef $$BillingPeriodsTableUpdateCompanionBuilder = BillingPeriodsCompanion
   Value<DateTime> periodEnd,
   Value<DateTime> dueDate,
   Value<bool> generated,
+  Value<bool> isPartial,
   Value<DateTime> createdAt,
 });
 
@@ -8948,6 +9109,9 @@ class $$BillingPeriodsTableFilterComposer
 
   ColumnFilters<bool> get generated => $composableBuilder(
       column: $table.generated, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<bool> get isPartial => $composableBuilder(
+      column: $table.isPartial, builder: (column) => ColumnFilters(column));
 
   ColumnFilters<DateTime> get createdAt => $composableBuilder(
       column: $table.createdAt, builder: (column) => ColumnFilters(column));
@@ -9018,6 +9182,9 @@ class $$BillingPeriodsTableOrderingComposer
   ColumnOrderings<bool> get generated => $composableBuilder(
       column: $table.generated, builder: (column) => ColumnOrderings(column));
 
+  ColumnOrderings<bool> get isPartial => $composableBuilder(
+      column: $table.isPartial, builder: (column) => ColumnOrderings(column));
+
   ColumnOrderings<DateTime> get createdAt => $composableBuilder(
       column: $table.createdAt, builder: (column) => ColumnOrderings(column));
 
@@ -9065,6 +9232,9 @@ class $$BillingPeriodsTableAnnotationComposer
 
   GeneratedColumn<bool> get generated =>
       $composableBuilder(column: $table.generated, builder: (column) => column);
+
+  GeneratedColumn<bool> get isPartial =>
+      $composableBuilder(column: $table.isPartial, builder: (column) => column);
 
   GeneratedColumn<DateTime> get createdAt =>
       $composableBuilder(column: $table.createdAt, builder: (column) => column);
@@ -9141,6 +9311,7 @@ class $$BillingPeriodsTableTableManager extends RootTableManager<
             Value<DateTime> periodEnd = const Value.absent(),
             Value<DateTime> dueDate = const Value.absent(),
             Value<bool> generated = const Value.absent(),
+            Value<bool> isPartial = const Value.absent(),
             Value<DateTime> createdAt = const Value.absent(),
           }) =>
               BillingPeriodsCompanion(
@@ -9150,6 +9321,7 @@ class $$BillingPeriodsTableTableManager extends RootTableManager<
             periodEnd: periodEnd,
             dueDate: dueDate,
             generated: generated,
+            isPartial: isPartial,
             createdAt: createdAt,
           ),
           createCompanionCallback: ({
@@ -9159,6 +9331,7 @@ class $$BillingPeriodsTableTableManager extends RootTableManager<
             required DateTime periodEnd,
             required DateTime dueDate,
             Value<bool> generated = const Value.absent(),
+            Value<bool> isPartial = const Value.absent(),
             Value<DateTime> createdAt = const Value.absent(),
           }) =>
               BillingPeriodsCompanion.insert(
@@ -9168,6 +9341,7 @@ class $$BillingPeriodsTableTableManager extends RootTableManager<
             periodEnd: periodEnd,
             dueDate: dueDate,
             generated: generated,
+            isPartial: isPartial,
             createdAt: createdAt,
           ),
           withReferenceMapper: (p0) => p0
@@ -9249,6 +9423,7 @@ typedef $$BillsTableCreateCompanionBuilder = BillsCompanion Function({
   Value<int> fixedCents,
   Value<int> adjustCents,
   required int totalCents,
+  Value<int?> paidAmountCents,
   required BillDbStatus status,
   Value<String?> payMethod,
   Value<String?> proofPath,
@@ -9266,6 +9441,7 @@ typedef $$BillsTableUpdateCompanionBuilder = BillsCompanion Function({
   Value<int> fixedCents,
   Value<int> adjustCents,
   Value<int> totalCents,
+  Value<int?> paidAmountCents,
   Value<BillDbStatus> status,
   Value<String?> payMethod,
   Value<String?> proofPath,
@@ -9346,6 +9522,10 @@ class $$BillsTableFilterComposer extends Composer<_$AppDatabase, $BillsTable> {
 
   ColumnFilters<int> get totalCents => $composableBuilder(
       column: $table.totalCents, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get paidAmountCents => $composableBuilder(
+      column: $table.paidAmountCents,
+      builder: (column) => ColumnFilters(column));
 
   ColumnWithTypeConverterFilters<BillDbStatus, BillDbStatus, String>
       get status => $composableBuilder(
@@ -9459,6 +9639,10 @@ class $$BillsTableOrderingComposer
   ColumnOrderings<int> get totalCents => $composableBuilder(
       column: $table.totalCents, builder: (column) => ColumnOrderings(column));
 
+  ColumnOrderings<int> get paidAmountCents => $composableBuilder(
+      column: $table.paidAmountCents,
+      builder: (column) => ColumnOrderings(column));
+
   ColumnOrderings<String> get status => $composableBuilder(
       column: $table.status, builder: (column) => ColumnOrderings(column));
 
@@ -9547,6 +9731,9 @@ class $$BillsTableAnnotationComposer
 
   GeneratedColumn<int> get totalCents => $composableBuilder(
       column: $table.totalCents, builder: (column) => column);
+
+  GeneratedColumn<int> get paidAmountCents => $composableBuilder(
+      column: $table.paidAmountCents, builder: (column) => column);
 
   GeneratedColumnWithTypeConverter<BillDbStatus, String> get status =>
       $composableBuilder(column: $table.status, builder: (column) => column);
@@ -9661,6 +9848,7 @@ class $$BillsTableTableManager extends RootTableManager<
             Value<int> fixedCents = const Value.absent(),
             Value<int> adjustCents = const Value.absent(),
             Value<int> totalCents = const Value.absent(),
+            Value<int?> paidAmountCents = const Value.absent(),
             Value<BillDbStatus> status = const Value.absent(),
             Value<String?> payMethod = const Value.absent(),
             Value<String?> proofPath = const Value.absent(),
@@ -9678,6 +9866,7 @@ class $$BillsTableTableManager extends RootTableManager<
             fixedCents: fixedCents,
             adjustCents: adjustCents,
             totalCents: totalCents,
+            paidAmountCents: paidAmountCents,
             status: status,
             payMethod: payMethod,
             proofPath: proofPath,
@@ -9695,6 +9884,7 @@ class $$BillsTableTableManager extends RootTableManager<
             Value<int> fixedCents = const Value.absent(),
             Value<int> adjustCents = const Value.absent(),
             required int totalCents,
+            Value<int?> paidAmountCents = const Value.absent(),
             required BillDbStatus status,
             Value<String?> payMethod = const Value.absent(),
             Value<String?> proofPath = const Value.absent(),
@@ -9712,6 +9902,7 @@ class $$BillsTableTableManager extends RootTableManager<
             fixedCents: fixedCents,
             adjustCents: adjustCents,
             totalCents: totalCents,
+            paidAmountCents: paidAmountCents,
             status: status,
             payMethod: payMethod,
             proofPath: proofPath,

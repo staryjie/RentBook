@@ -275,7 +275,8 @@ class ImportService {
           await (_db.update(_db.billingPeriods)
                 ..where((t) => t.id.equals(period.id)))
               .write(const BillingPeriodsCompanion(generated: Value(true)));
-          await _writeMeterEvents(contractId, row);
+          // F-19b：_writeMeterEvents 已在第 257 行调用（含金额回填），
+          // 原第 278 行重复调用会让同月同表型读数事件写两条，已删除。
           written++;
           continue;
         }

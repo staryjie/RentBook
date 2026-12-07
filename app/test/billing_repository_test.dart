@@ -568,4 +568,87 @@ void main() {
       expect(after.any((p) => p.id == future.id), isFalse, reason: '未来账期收回');
     });
   });
+
+  group('原型对齐：F-15 折算 / F-16 实付 / F-10-F-11 估读', () {
+    test('F-15 非整月账期：固定项按天折算，账期标 isPartial', () async {
+      final id = await seedContract(); // 11-14 起：首期 11-14~11-15 仅 2 天
+      await db.into(db.fixedFees).insert(FixedFeesCompanion.insert(
+            contractId: id,
+            name: '清洁费',
+            amountCents: 3000,
+            effectiveFrom: DateTime(2026, 11, 14),
+          ));
+      await repo.ensurePeriods(id, lookAheadDays: 0);
+      final periods = await (db.select(db.billingPeriods)
+            ..where((t) => t.contractId.equals(id))
+            ..orderBy([(t) => OrderingTerm.asc(t.periodStart)]))
+          .get();
+      final first = periods.first;
+      expect(first.isPartial, isTrue, reason: '首期 2 天应标非整月');
+
+      final firstBillId = await repo.generateBill(first.id);
+      final firstBill = await (db.select(db.bills)
+            ..where((t) => t.id.equals(firstBillId)))
+          .getSingle();
+      expect(firstBill.rentCents, 17333); // 2600 × 2 ÷ 30
+      expect(firstBill.fixedCents, 200); // 30 元 × 2 ÷ 30，整额 3000 是错的
+
+      final whole = periods.firstWhere((p) => !p.isPartial);
+      final wholeId = await repo.generateBill(whole.id);
+      final wholeBill = await (db.select(db.bills)
+            ..where((t) => t.id.equals(wholeId)))
+          .getSingle();
+      expect(wholeBill.fixedCents, 3000, reason: '整月不折算');
+    });
+
+    test('F-16 标记已交录入实付金额 → 落库且应付不变', () async {
+      final id = await seedContract();
+      await repo.ensurePeriods(id, lookAheadDays: 0);
+      final period = await repo.currentPeriod(id);
+      final billId = await repo.generateBill(period!.id);
+
+      await repo.markPaid(billId,
+          payMethod: '微信', paidAmountCents: 250000, note: '房东减免后实付');
+      final bill = await (db.select(db.bills)..where((t) => t.id.equals(billId)))
+          .getSingle();
+      expect(bill.paidAmountCents, 250000);
+      expect(bill.totalCents, 260000, reason: '应付金额不被实付覆盖');
+      expect(bill.status, BillDbStatus.paid);
+    });
+
+    test('F-10/F-11 估读：本期按估读计费，下期基线跳过估读', () async {
+      final id = await seedContract();
+      await repo.ensurePeriods(id, lookAheadDays: 0);
+      final period = await repo.currentPeriod(id);
+      final billId = await repo.generateBill(period!.id);
+
+      await repo.recordMeterEvent(
+        contractId: id,
+        kind: MeterKind.water,
+        reading: 1086.4,
+        previousReading: 1075.6,
+        isEstimate: true,
+      );
+      final bill = await (db.select(db.bills)..where((t) => t.id.equals(billId)))
+          .getSingle();
+      expect(bill.waterCents, 5940, reason: '估读参与本期账单计费');
+
+      final latest = await repo.latestMeter(id, MeterKind.water);
+      expect(latest, isNull, reason: '估读不推进下期基线');
+
+      // 下期录真实读数：基线仍是估读前的 1075.6，同账期替换估读行
+      await repo.recordMeterEvent(
+        contractId: id,
+        kind: MeterKind.water,
+        reading: 1097.2,
+        previousReading: 1075.6,
+      );
+      final rows = await (db.select(db.meterEvents)
+            ..where((t) =>
+                t.contractId.equals(id) & t.kind.equalsValue(MeterKind.water)))
+          .get();
+      expect(rows.length, 1, reason: '同账期真实读数替换估读');
+      expect(rows.single.isEstimate, isFalse);
+    });
+  });
 }

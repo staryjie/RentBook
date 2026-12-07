@@ -413,6 +413,21 @@ class _SummaryCard extends StatelessWidget {
                 BoxDecoration(color: bg, borderRadius: BorderRadius.circular(999)),
             child: Text(badgeText, style: TextStyle(fontSize: 12, color: fg)),
           ),
+          // F-15 非整月徽章
+          if (view.isPartial) ...[
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+              decoration: BoxDecoration(
+                color: appPalette(context, PaletteSlot.badgeGreyBg),
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: Text('非整月 · 房租按天折算',
+                  style: TextStyle(
+                      fontSize: 12,
+                      color: appPalette(context, PaletteSlot.textSecondary))),
+            ),
+          ],
         ],
       ),
     );
@@ -917,6 +932,22 @@ class _PaidInfoCard extends StatelessWidget {
             ],
           ),
         ),
+        if (paid.paidAmountCents != null)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 5),
+            child: Row(
+              children: [
+                const Expanded(child: Text('实付金额', style: TextStyle(fontSize: 14))),
+                Text(
+                  formatCents(paid.paidAmountCents!),
+                  style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF34C759)),
+                ),
+              ],
+            ),
+          ),
         if (paid.paidAt != null)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 5),
@@ -987,7 +1018,7 @@ class _SectionCard extends StatelessWidget {
   }
 }
 
-/// 标记已交弹窗（支付方式选择 + 备注）
+/// 标记已交弹窗（支付方式选择 + 实付金额 F-16 + 可选截图 F-17 + 备注）
 class _PaySheet extends ConsumerStatefulWidget {
   const _PaySheet({required this.billId, required this.total});
 
@@ -1000,11 +1031,47 @@ class _PaySheet extends ConsumerStatefulWidget {
 
 class _PaySheetState extends ConsumerState<_PaySheet> {
   String? _method;
+  final _amountCtrl = TextEditingController();
+  final _picker = ImagePicker();
+  XFile? _proof;
+  bool _picking = false;
 
   static const _methods = ['微信支付', '支付宝', '银行转账', '现金', '其他'];
 
   @override
+  void initState() {
+    super.initState();
+    // F-16：预填应付金额，用户可改成实际支付额（如抹零、减免后实付）
+    _amountCtrl.text = (widget.total / 100).toStringAsFixed(2);
+  }
+
+  @override
+  void dispose() {
+    _amountCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickProof() async {
+    setState(() => _picking = true);
+    try {
+      final x = await _picker.pickImage(
+          source: ImageSource.gallery, imageQuality: 85, maxWidth: 1600);
+      if (x != null) setState(() => _proof = x);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('选图失败：$e')));
+      }
+    } finally {
+      if (mounted) setState(() => _picking = false);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final parsed = double.tryParse(_amountCtrl.text.trim());
+    final paidCents = parsed == null ? null : (parsed * 100).round();
+    final diff = paidCents == null ? null : paidCents - widget.total;
     return Padding(
       padding: EdgeInsets.only(
         left: 16,
@@ -1019,9 +1086,33 @@ class _PaySheetState extends ConsumerState<_PaySheet> {
           const Text('标记已交',
               style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
           const SizedBox(height: 4),
-          Text('合计 ${formatCents(widget.total)}',
+          Text('应付 ${formatCents(widget.total)}',
               style: const TextStyle(fontSize: 13, color: Color(0xFF8E8E93))),
           const SizedBox(height: 14),
+          // F-16 实付金额
+          TextField(
+            controller: _amountCtrl,
+            keyboardType: TextInputType.numberWithOptions(decimal: true),
+            decoration: InputDecoration(
+              labelText: '实付金额（元）',
+              prefixText: '¥',
+              helperText: diff == null
+                  ? '请输入数字'
+                  : diff == 0
+                      ? '与应付一致'
+                      : diff > 0
+                          ? '多付 ${formatCents(diff)}'
+                          : '少付 ${formatCents(-diff)}',
+              helperStyle: TextStyle(
+                  color: diff != null && diff != 0
+                      ? const Color(0xFFFF9500)
+                      : appPalette(context, PaletteSlot.textSecondary)),
+            ),
+          ),
+          const SizedBox(height: 14),
+          const Text('支付方式',
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 8),
           Wrap(
             spacing: 8,
             runSpacing: 8,
@@ -1058,16 +1149,46 @@ class _PaySheetState extends ConsumerState<_PaySheet> {
                 ),
             ],
           ),
+          const SizedBox(height: 14),
+          // F-17 可选截图
+          OutlinedButton.icon(
+            icon: _picking
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2))
+                : const Icon(Icons.photo_camera_outlined, size: 18),
+            label: Text(_proof == null ? '附加支付截图（可选）' : '已选截图 · 点击更换'),
+            onPressed: _picking ? null : _pickProof,
+          ),
+          if (_proof != null) ...[
+            const SizedBox(height: 6),
+            Text('📎 ${_proof!.name} · 仅本机存档，随 iCloud 备份',
+                style: TextStyle(
+                    fontSize: 12,
+                    color: appPalette(context, PaletteSlot.textSecondary))),
+          ],
           const SizedBox(height: 18),
           SizedBox(
             width: double.infinity,
             child: FilledButton(
-              onPressed: _method == null
+              onPressed: _method == null || paidCents == null || paidCents <= 0
                   ? null
                   : () async {
-                      await ref
-                          .read(billingRepositoryProvider)
-                          .markPaid(widget.billId, payMethod: _method);
+                      final repo = ref.read(billingRepositoryProvider);
+                      await repo.markPaid(widget.billId,
+                          payMethod: _method, paidAmountCents: paidCents);
+                      // F-17：截图拷入 Documents/photos/ 并回写凭证路径
+                      if (_proof != null) {
+                        final docs = await getApplicationDocumentsDirectory();
+                        final dir = Directory('${docs.path}/photos');
+                        if (!dir.existsSync()) dir.createSync(recursive: true);
+                        final stamp = DateTime.now().millisecondsSinceEpoch;
+                        final file = File(
+                            '${dir.path}/proof_${widget.billId}_$stamp.jpg');
+                        await file.writeAsBytes(await _proof!.readAsBytes());
+                        await repo.updateProofPath(widget.billId, file.path);
+                      }
                       if (context.mounted) {
                         Navigator.of(context).pop();
                         context.go('/bills');
