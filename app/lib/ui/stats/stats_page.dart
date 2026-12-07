@@ -5,6 +5,7 @@ import 'package:rentbook/core/money.dart';
 import 'package:rentbook/core/palette.dart';
 import 'package:rentbook/core/theme.dart';
 import 'package:rentbook/data/stats_repository.dart';
+import 'package:rentbook/domain/contract.dart' show ContractStatus;
 import 'package:rentbook/domain/stats_engine.dart';
 import 'package:rentbook/providers/providers.dart';
 
@@ -12,13 +13,39 @@ import 'package:rentbook/providers/providers.dart';
 final statsRepositoryProvider =
     Provider<StatsRepository>((ref) => StatsRepository(ref.watch(appDatabaseProvider)));
 
-/// 近 12 个月账单 Future（统计页/柱状图）
-final statsBillsProvider = FutureProvider.autoDispose<List<StatsBill>>(
-    (ref) => ref.watch(statsRepositoryProvider).loadBills(months: 12));
+/// 统计口径（F-35）：当前进行中合同 / 全部历史合同
+enum StatsScope { current, all }
 
-/// 近 12 个月抄表事件 Future（折线图）
-final statsMetersProvider = FutureProvider.autoDispose<List<StatsMeter>>(
-    (ref) => ref.watch(statsRepositoryProvider).loadMeters(months: 12));
+/// 统计时间窗（F-30）：12 / 24 / 0=全部
+final statsScopeProvider = StateProvider<StatsScope>((ref) => StatsScope.current);
+final statsWindowProvider = StateProvider<int>((ref) => 12);
+
+/// 当前进行中合同 id（口径=当前合同时用它过滤；无合同返回 null）
+final statsActiveContractIdProvider = Provider<int?>((ref) {
+  final contracts = ref.watch(contractsProvider).value ?? [];
+  for (final c in contracts) {
+    if (c.status == ContractStatus.active) return c.id;
+  }
+  return null;
+});
+
+/// 当前口径 + 时间窗下的账单（F-30/F-35）
+final statsBillsProvider = FutureProvider.autoDispose<List<StatsBill>>((ref) {
+  final scope = ref.watch(statsScopeProvider);
+  final window = ref.watch(statsWindowProvider);
+  final contractId =
+      scope == StatsScope.current ? ref.watch(statsActiveContractIdProvider) : null;
+  return ref.watch(statsRepositoryProvider).loadBills(months: window, contractId: contractId);
+});
+
+/// 当前口径 + 时间窗下的抄表事件（F-30/F-35）
+final statsMetersProvider = FutureProvider.autoDispose<List<StatsMeter>>((ref) {
+  final scope = ref.watch(statsScopeProvider);
+  final window = ref.watch(statsWindowProvider);
+  final contractId =
+      scope == StatsScope.current ? ref.watch(statsActiveContractIdProvider) : null;
+  return ref.watch(statsRepositoryProvider).loadMeters(months: window, contractId: contractId);
+});
 
 /// 统计页（原型 s-stats 还原）：统计卡 + 堆叠柱状图 + 水电折线
 class StatsPage extends ConsumerWidget {
@@ -28,21 +55,24 @@ class StatsPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final billsAsync = ref.watch(statsBillsProvider);
     final metersAsync = ref.watch(statsMetersProvider);
+    final scope = ref.watch(statsScopeProvider);
+    final window = ref.watch(statsWindowProvider);
 
     return Scaffold(
       appBar: AppBar(
         title: const Text('统计'),
-        // 原型 nav 右侧「当前合同」：口径切换入口（当前仅单合同，提示口径）
+        // 原型 nav 右侧「当前合同」：口径切换（F-35）
         actions: [
           TextButton(
-            onPressed: () => ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('统计口径：当前合同 / 全部历史')),
+            onPressed: () => ref.read(statsScopeProvider.notifier).state =
+                scope == StatsScope.current ? StatsScope.all : StatsScope.current,
+            child: Text(
+              scope == StatsScope.current ? '当前合同 ▾' : '全部历史 ▾',
+              style: const TextStyle(
+                  fontSize: 14,
+                  color: RentBookColors.primary,
+                  fontWeight: FontWeight.w500),
             ),
-            child: const Text('当前合同',
-                style: TextStyle(
-                    fontSize: 14,
-                    color: RentBookColors.primary,
-                    fontWeight: FontWeight.w500)),
           ),
         ],
       ),
@@ -52,20 +82,55 @@ class StatsPage extends ConsumerWidget {
         data: (bills) => ListView(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
           children: [
+            // F-30 时间窗切换：12 / 24 / 全部
+            Row(
+              children: [
+                Text('时间窗',
+                    style: TextStyle(
+                        fontSize: 12,
+                        color: appPalette(context, PaletteSlot.textSecondary))),
+                const SizedBox(width: 8),
+                _windowSeg(context, ref, window, 12, '近12期'),
+                _windowSeg(context, ref, window, 24, '近24期'),
+                _windowSeg(context, ref, window, 0, '全部'),
+              ],
+            ),
+            const SizedBox(height: 12),
             _SummaryCards(bills: bills),
             const SizedBox(height: 16),
-            _BarCard(bills: bills),
+            _BarCard(bills: bills, window: window),
             const SizedBox(height: 16),
             metersAsync.when(
               loading: () => const Center(child: CircularProgressIndicator()),
               error: (e, _) => Text('水电趋势加载失败：$e'),
-              data: (meters) => _TrendCard(meters: meters),
+              data: (meters) => _TrendCard(meters: meters, window: window),
             ),
             const SizedBox(height: 16),
-            // 原型第三张图卡：费用构成 donut + 口径分段控件
+            // 原型第三张图卡：费用构成 donut + 口径分段控件（F-32）
             _DonutCard(bills: bills),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _windowSeg(BuildContext context, WidgetRef ref, int current, int value, String label) {
+    final on = current == value;
+    return GestureDetector(
+      onTap: () => ref.read(statsWindowProvider.notifier).state = value,
+      child: Container(
+        margin: const EdgeInsets.only(right: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        decoration: BoxDecoration(
+          color: on ? RentBookColors.primary : Colors.transparent,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Text(label,
+            style: TextStyle(
+                fontSize: 11,
+                color: on
+                    ? Colors.white
+                    : appPalette(context, PaletteSlot.textTertiary))),
       ),
     );
   }
@@ -129,26 +194,25 @@ class _SummaryCards extends StatelessWidget {
       );
 }
 
-/// 堆叠柱状图卡：房租/水费/电费/固定项
+/// 堆叠柱状图卡：房租/水费/电费/固定项（F-30 时间窗跟随全局）
 class _BarCard extends StatelessWidget {
-  const _BarCard({required this.bills});
+  const _BarCard({required this.bills, required this.window});
 
   final List<StatsBill> bills;
+  final int window; // 12 / 24 / 0=全部
 
   @override
   Widget build(BuildContext context) {
-    final data = monthlyAggregate(bills, months: 6, today: DateTime.now());
+    final data = monthlyAggregate(bills,
+        months: window == 0 ? 120 : window, today: DateTime.now());
+    final windowLabel =
+        window == 0 ? '全部' : '近 $window 期';
     return _SectionCard(
       title: '月度支出构成',
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text('近 6 期 ▾',
-              style: TextStyle(
-                  fontSize: 12,
-                  color: appPalette(context, PaletteSlot.textTertiary))),
-        ],
-      ),
+      trailing: Text(windowLabel,
+          style: TextStyle(
+              fontSize: 12,
+              color: appPalette(context, PaletteSlot.textTertiary))),
       child: data.isEmpty
           ? const Padding(
               padding: EdgeInsets.all(24),
@@ -280,11 +344,12 @@ class _BarCard extends StatelessWidget {
       );
 }
 
-/// 水电折线卡（金额 / 用量切换）
+/// 水电折线卡（金额 / 用量切换；F-31 超 24 期自动季度聚合；F-34 异常月标记）
 class _TrendCard extends StatefulWidget {
-  const _TrendCard({required this.meters});
+  const _TrendCard({required this.meters, required this.window});
 
   final List<StatsMeter> meters;
+  final int window; // 12 / 24 / 0=全部
 
   @override
   State<_TrendCard> createState() => _TrendCardState();
@@ -295,9 +360,24 @@ class _TrendCardState extends State<_TrendCard> {
 
   @override
   Widget build(BuildContext context) {
-    final points = utilityTrend(widget.meters);
+    // F-31：时间窗内点数 > 24 时按季度聚合，避免 24+ 个点挤成一片
+    final monthly = utilityTrend(widget.meters);
+    final points = monthly.length > 24 ? quarterlyTrend(monthly) : monthly;
+    final aggregated = monthly.length > 24;
+    // F-34：异常月（本期用量 > 近 3 期均值 ×1.5），按 label 标记到 X 轴
+    final anomalies = detectAnomalies(widget.meters);
+    final anomalyLabels = anomalies.map((a) => a.label).toSet();
+    final quarterAnomalyLabels = <String>{};
+    if (aggregated) {
+      for (final a in anomalies) {
+        final parts = a.label.split('-');
+        final q = (int.parse(parts[1]) - 1) ~/ 3 + 1;
+        quarterAnomalyLabels.add('${parts[0]}-Q$q');
+      }
+    }
+    final markedLabels = aggregated ? quarterAnomalyLabels : anomalyLabels;
     return _SectionCard(
-      title: '水电趋势',
+      title: '水电趋势${aggregated ? ' · 按季度' : ''}',
       trailing: _toggle(),
       child: points.isEmpty
           ? const Padding(
@@ -306,18 +386,18 @@ class _TrendCardState extends State<_TrendCard> {
             )
           : Column(
               children: [
-                SizedBox(height: 200, child: LineChart(_lineData(points))),
+                SizedBox(height: 200, child: LineChart(_lineData(points, markedLabels))),
                 const SizedBox(height: 10),
                 Wrap(
                   spacing: 14,
                   children: [
                     _legend(RentBookColors.water, '水费'),
                     _legend(RentBookColors.elec, '电费'),
-                    Text('❗ 异常月标记',
-                        style: TextStyle(
-                            fontSize: 11,
-                            color: appPalette(
-                                context, PaletteSlot.textTertiary))),
+                    if (anomalies.isNotEmpty)
+                      Text('❗ 异常月 ×${anomalies.length}',
+                          style: const TextStyle(
+                              fontSize: 11,
+                              color: Color(0xFFFF9500))),
                   ],
                 ),
               ],
@@ -346,7 +426,7 @@ class _TrendCardState extends State<_TrendCard> {
         ),
       );
 
-  LineChartData _lineData(List<UtilityPoint> points) {
+  LineChartData _lineData(List<UtilityPoint> points, Set<String> anomalyLabels) {
     double? val(UtilityPoint p, bool water) {
       final usage = water ? p.waterUsage : p.elecUsage;
       final cents = water ? p.waterCents : p.elecCents;
@@ -411,10 +491,16 @@ class _TrendCardState extends State<_TrendCard> {
               if (points.length > 6 && i % 2 != 0 && i != points.length - 1) {
                 return const SizedBox.shrink();
               }
+              final label = points[i].label;
+              final marked = anomalyLabels.contains(label);
               return Padding(
                 padding: const EdgeInsets.only(top: 6),
-                child: Text(points[i].label.substring(5),
-                    style: const TextStyle(fontSize: 10, color: Color(0xFF8E8E93))),
+                child: Text(
+                  '${marked ? '❗' : ''}${aggregatedLabel(label)}',
+                  style: TextStyle(
+                      fontSize: 10,
+                      color: marked ? const Color(0xFFFF9500) : const Color(0xFF8E8E93)),
+                ),
               );
             },
           ),
@@ -423,6 +509,10 @@ class _TrendCardState extends State<_TrendCard> {
       lineBarsData: [line(spotsW, RentBookColors.water), line(spotsE, RentBookColors.elec)],
     );
   }
+
+  /// 季度标签显示 Qn，月度标签显示 MM
+  String aggregatedLabel(String label) =>
+      label.contains('-Q') ? label.substring(label.indexOf('-Q') + 1) : label.substring(5);
 
   Widget _legend(Color c, String label) => Row(
         mainAxisSize: MainAxisSize.min,

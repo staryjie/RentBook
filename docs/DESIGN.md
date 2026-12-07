@@ -301,3 +301,13 @@ app_settings KV 设置（通知开关/时间/提前天数组合等）
 - **附件 MIME 文件头探测**：`domain/attachment.dart` 新增 `attachmentMimeFromBytes(List<int> head, {String? extension})`；UI `_add()` 改为读取文件前 16 字节判定（只读首个分块，不整file载入）；魔数覆盖 PDF/JPEG/PNG/GIF/WebP/BMP/ZIP(docx,xlsx)/OLE2(doc,xls)，扩展名仅在纯文本（全字节可打印）时兜底；EXE 改名 PDF 会被识别为 octet-stream 而非误导预览。
 - **测试/静态检查**：新增 `payment_day_test.dart`（4 项）、`attachment_test.dart` 扩展 5 项、`contract_repository_test.dart` 补 2 项（有/无账期 fallback）；全量 `flutter --no-version-check test --no-pub` → **190 项全通过**。M11 后续 `style` 清理把 10 条 lint info 全部消掉（异步 context 守卫、`const` 构造、`surfaceVariant` 弃用、未用 `_modeLabel`），`flutter --no-version-check analyze --no-pub` → **0 issue**。
 - **文档**：DESIGN.md 规则 11/attachments 表/本节、FEATURES.md F-01c/F-05 同步。
+
+## 15. M12 统计页全量补齐（2026-12-07，分支 feature/统计页全量补齐-F30-F35）
+
+- **F-30 时间窗贯通**：新增 `statsWindowProvider`（StateProvider，默认 12），AppBar 下「时间窗」行 chips=近12期/近24期/全部（0）；`StatsRepository.loadBills/loadMeters` 支持 `months` 参数（<=0 全量），`limitTrendPoints` 按自然月裁剪，`_BarCard` trailing 同步显示当前窗口；纯函数可单测。
+- **F-31 季度聚合**：`utilityTrend` 超过 24 期时用 `quarterlyTrend` 按 `yyyy-Qn` 聚合（求和，整季无数据保留 null 不虚增 0）；图表 X 轴标签季度显示 Qn，标题标注「按季度」。
+- **F-34 异常检测**：新增 `domain/stats_engine.dart::detectAnomalies`（按 contractId|kind 分组、日期升序、第 4 期起对比前 3 期均值 ×1.5）；`BillingRepository.recentUsageAverage(contractId, kind, count:3)` 供录入页实时提示（用量 > 均值 ×1.5 显示橙色「请核对读数」）；统计页图例/数据点标 ❗。不做换季与天数归一化（v1 从简）。
+- **F-35 跨合同口径**：新增 `statsScopeProvider`（current/all）+ `statsActiveContractIdProvider`（从 contracts 流取 active id）；切换按钮 `当前合同 ▾ / 全部历史 ▾`；Repository 按 contractId 过滤账单与抄表，`StatsMeter` 补 `contractId` 字段供异常分组。
+- **F-32 验证**：饼图口径切换此前已实现（`_DonutCard`），本轮仅补 widget 测试钉住，无功能改动。
+- **测试/静态检查**：新增 `stats_repository_test.dart`（3 项：contractId 过滤/months 窗口/抄表回填 contractId）；`stats_engine_test.dart` 补 9 项（detectAnomalies 3、quarterlyTrend 2、limitTrendPoints 2 等）；`stats_widget_test.dart` 新建（1 项：统计卡/时间窗/口径切换/空态图表，用 `tester.drag` 滚出视口外折线卡并 `findsWidgets` 兼容懒加载）。全量 `flutter --no-version-check test --no-pub` → **200 项全通过**；`flutter --no-version-check analyze --no-pub` → 0 issue。
+- **已知不足**：① 真机逐页截图回归受 ACL 设备 `adb input tap` 限制（内容区点击无效），界面靠 widget 测试钉住；② 统计图表交互（点柱进当月明细）在原型中有，Flutter 侧柱状图仍为静态展示，待后续补点击手势。

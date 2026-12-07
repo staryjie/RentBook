@@ -619,6 +619,38 @@ class BillingRepository {
     return rows.isEmpty ? null : rows.first;
   }
 
+  /// 近 N 期真实用量均值（F-34 录入页实时异常对比用）。
+  /// 排除估读行；用量口径与抄表事件一致：reading - (newMeterBase ?? previousReading)。
+  /// 换表首期 newMeterBase 有值但 reading == newMeterBase 时用量 0，不参与均值。
+  Future<double?> recentUsageAverage(
+    int contractId,
+    MeterKind kind, {
+    int count = 3,
+  }) async {
+    final rows = await (_db.select(_db.meterEvents)
+          ..where((t) =>
+              t.contractId.equals(contractId) &
+              t.kind.equalsValue(kind) &
+              t.isEstimate.equals(false))
+          ..orderBy([
+            (t) => OrderingTerm.desc(t.readingDate),
+            (t) => OrderingTerm.desc(t.id),
+          ])
+          ..limit(count))
+        .get();
+    final usages = <double>[];
+    for (final r in rows) {
+      // 口径与 stats_repository._usageOf 一致：换表用底数，否则用上期读数；
+      // 基线为 0 视为首装无基线，不参与均值。
+      final base = r.newMeterBase ?? r.previousReading;
+      if (base <= 0) continue;
+      final usage = r.reading - base;
+      if (usage > 0) usages.add(usage);
+    }
+    if (usages.isEmpty) return null;
+    return usages.reduce((a, b) => a + b) / usages.length;
+  }
+
   /// 未计费预估（房租整月 + 已启用固定项 + 近 3 期水电均值）
   Future<EstimateResult> estimateCurrent(int contractId) async {
     final contract = await (_db.select(_db.contracts)

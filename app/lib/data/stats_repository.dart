@@ -8,15 +8,23 @@ class StatsRepository {
 
   final AppDatabase _db;
 
-  /// 近 [months] 个月账单（全部合同；join 账期取 dueDate）
-  Future<List<StatsBill>> loadBills({int months = 12}) async {
-    final now = DateTime.now();
-    final windowStart = DateTime(now.year, now.month + 1 - months);
-    final rows = await (_db.select(_db.bills).join([
+  /// 账单（join 账期取 dueDate）
+  ///
+  /// [months] 窗口月数；0 或负数 = 全部历史（不按时间过滤）。
+  /// [contractId] 为空 = 全部合同；否则仅该合同（F-35 口径切换）。
+  Future<List<StatsBill>> loadBills({int months = 12, int? contractId}) async {
+    final query = _db.select(_db.bills).join([
       innerJoin(_db.billingPeriods, _db.billingPeriods.id.equalsExp(_db.bills.periodId)),
-    ])
-          ..where(_db.billingPeriods.dueDate.isBiggerOrEqualValue(windowStart)))
-        .get();
+    ]);
+    if (months > 0) {
+      final now = DateTime.now();
+      final windowStart = DateTime(now.year, now.month + 1 - months);
+      query.where(_db.billingPeriods.dueDate.isBiggerOrEqualValue(windowStart));
+    }
+    if (contractId != null) {
+      query.where(_db.bills.contractId.equals(contractId));
+    }
+    final rows = await query.get();
     // drift join 行的 getter 名 = @DataClassName（Bills 表未重命名 → row.readTableIntoBills? 
     // 实际：未指定 @DataClassName 时默认类名为表名 PascalCase 的单数形式 Bills）
     final billsRows = rows.map((row) => row.readTable(_db.bills)).toList();
@@ -37,16 +45,11 @@ class StatsRepository {
     ];
   }
 
-  /// 近 [months] 个月抄表事件（含用量与当期单价）
+  /// 抄表事件（含用量与当期单价）
   ///
-  /// 用量 = 本期读数 − 上期读数（换表时 newMeterBase 优先作 prev）；
-  /// previousReading == 0 且无换表底数视作「无基线」（首期/首装）→ usage
-  /// 为 null，折线不画该期（真机回归 M8：07 月首期曾被当作用量 = 全读数，
-  /// 折线虚增到 ¥5,935 = 读数 1075.6 × 5.5）。
-  Future<List<StatsMeter>> loadMeters({int months = 12}) async {
-    final now = DateTime.now();
-    final windowStart = DateTime(now.year, now.month + 1 - months);
-    final events = await _loadMeterRows(windowStart);
+  /// [months] 窗口月数；0 或负数 = 全部历史。[contractId] 为空 = 全部合同。
+  Future<List<StatsMeter>> loadMeters({int months = 12, int? contractId}) async {
+    final events = await _loadMeterRows(months, contractId);
     return [
       for (final row in events)
         StatsMeter(
@@ -54,6 +57,7 @@ class StatsRepository {
           kind: row.kind == MeterKind.water ? 'water' : 'electricity',
           usage: _usageOf(row),
           unitPrice: await _unitPrice(row.contractId, row.kind, row.readingDate),
+          contractId: row.contractId,
         ),
     ];
   }
@@ -84,10 +88,17 @@ class StatsRepository {
     return kind == MeterKind.water ? picked.waterUnitPrice : picked.elecUnitPrice;
   }
 
-  /// 查询窗口内抄表事件
-  Future<List<MeterEvent>> _loadMeterRows(DateTime windowStart) {
-    return (_db.select(_db.meterEvents)
-          ..where((t) => t.readingDate.isBiggerOrEqualValue(windowStart)))
-        .get();
+  /// 查询窗口内抄表事件；[months] <= 0 = 全部历史；[contractId] 为空 = 全部合同
+  Future<List<MeterEvent>> _loadMeterRows(int months, int? contractId) {
+    final query = _db.select(_db.meterEvents);
+    if (months > 0) {
+      final now = DateTime.now();
+      final windowStart = DateTime(now.year, now.month + 1 - months);
+      query.where((t) => t.readingDate.isBiggerOrEqualValue(windowStart));
+    }
+    if (contractId != null) {
+      query.where((t) => t.contractId.equals(contractId));
+    }
+    return query.get();
   }
 }

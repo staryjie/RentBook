@@ -64,6 +64,9 @@ class _MeterEntryPageState extends ConsumerState<MeterEntryPage> {
   ContractRow? _contract;
   BillingPeriod? _period;
   int _fixedCents = 0;
+  // F-34 实时异常对比：近 3 期真实用量均值（录入时即时提示，不等生成账单）
+  double? _waterAvg3;
+  double? _elecAvg3;
 
   @override
   void initState() {
@@ -94,6 +97,11 @@ class _MeterEntryPageState extends ConsumerState<MeterEntryPage> {
           .getSingleOrNull();
       final period = await _repo.currentPeriod(widget.contractId);
       final fees = await contractRepo.activeFees(widget.contractId);
+      // F-34：近 3 期用量均值作为实时异常对比基线
+      final waterAvg = await _repo.recentUsageAverage(
+          widget.contractId, MeterKind.water);
+      final elecAvg = await _repo.recentUsageAverage(
+          widget.contractId, MeterKind.electricity);
       if (!mounted) return;
       setState(() {
         // 换表后基线取新表底数（newMeterBase），否则取上期读数：
@@ -108,6 +116,8 @@ class _MeterEntryPageState extends ConsumerState<MeterEntryPage> {
         _contract = contract;
         _period = period;
         _fixedCents = fees.fold(0, (sum, f) => sum + f.amountCents);
+        _waterAvg3 = waterAvg;
+        _elecAvg3 = elecAvg;
         _loading = false;
       });
     } catch (e) {
@@ -247,6 +257,8 @@ class _MeterEntryPageState extends ConsumerState<MeterEntryPage> {
             elecPrice: _priceOf(MeterKind.electricity),
             rentCents: _contract?.monthlyRentCents,
             fixedCents: _fixedCents,
+            waterAvg3: _waterAvg3,
+            elecAvg3: _elecAvg3,
           ),
         ),
         const SizedBox(height: 18),
@@ -885,6 +897,8 @@ class _PreviewCard extends StatelessWidget {
     required this.elecPrice,
     this.rentCents,
     this.fixedCents = 0,
+    this.waterAvg3,
+    this.elecAvg3,
   });
 
   final double? water;
@@ -895,6 +909,8 @@ class _PreviewCard extends StatelessWidget {
   final double elecPrice;
   final int? rentCents;
   final int fixedCents;
+  final double? waterAvg3; // F-34 近 3 期用水均值
+  final double? elecAvg3; // F-34 近 3 期用电均值
 
   @override
   Widget build(BuildContext context) {
@@ -907,6 +923,11 @@ class _PreviewCard extends StatelessWidget {
     final waterCost = waterUsage != null ? (waterUsage * waterPrice * 100).round() : null;
     final elecCost = elecUsage != null ? (elecUsage * elecPrice * 100).round() : null;
     final total = (waterCost ?? 0) + (elecCost ?? 0);
+    // F-34：本期用量 > 近 3 期均值 ×1.5 时，录入页即时提示
+    final waterAbnormal = waterUsage != null &&
+        waterAvg3 != null && waterAvg3! > 0 && waterUsage > waterAvg3! * 1.5;
+    final elecAbnormal = elecUsage != null &&
+        elecAvg3 != null && elecAvg3! > 0 && elecUsage > elecAvg3! * 1.5;
 
     String arrow(double? last, double? now) =>
         (last != null && now != null) ? '${_fmt(last)} → ${_fmt(now)}' : '—';
@@ -932,6 +953,13 @@ class _PreviewCard extends StatelessWidget {
               waterUsage == null ? null : '${_fmt(waterUsage)} m³'),
           _row('⚡ 电表', arrow(lastElec, elec),
               elecUsage == null ? null : '${_fmt(elecUsage)} kWh'),
+          if (waterAbnormal || elecAbnormal) ...[
+            const SizedBox(height: 6),
+            Text(
+              '❗ ${waterAbnormal ? '用水' : ''}${waterAbnormal && elecAbnormal ? '、' : ''}${elecAbnormal ? '用电' : ''}较近 3 期均值偏高，请核对读数',
+              style: const TextStyle(fontSize: 12, color: Color(0xFFFF9500)),
+            ),
+          ],
           const Divider(height: 18),
           Row(
             children: [

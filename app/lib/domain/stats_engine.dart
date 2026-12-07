@@ -31,12 +31,70 @@ class StatsMeter {
     required this.kind,
     required this.usage,
     required this.unitPrice,
+    this.contractId = 0,
   });
 
   final DateTime readingDate;
   final String kind; // water | electricity
   final double? usage; // null = 无基线（首期/首装），不参与用量与金额
   final double unitPrice;
+
+  /// 归属合同 id（F-35 跨合同对比时按合同分组做异常检测；默认 0 兼容旧调用）
+  final int contractId;
+}
+
+/// 异常点（F-34）：本期用量 > 近 3 期均值 × [factor] 时标记。
+/// [baselineAvg] 为参与比较的前 3 期均值，[ratio] = usage / baselineAvg。
+class AnomalyPoint {
+  const AnomalyPoint({
+    required this.label,
+    required this.kind,
+    required this.contractId,
+    required this.usage,
+    required this.baselineAvg,
+    required this.ratio,
+  });
+
+  final String label; // yyyy-MM
+  final String kind; // water | electricity
+  final int contractId;
+  final double usage;
+  final double baselineAvg;
+  final double ratio;
+}
+
+/// 异常检测（F-34）：按 (合同, 表型) 分组、日期升序，第 4 期起用前 3 期均值判断。
+/// 水/电分别检测，不做换季与天数归一化（v1 从简）。无基线（usage=null）的事件跳过。
+List<AnomalyPoint> detectAnomalies(
+  List<StatsMeter> events, {
+  double factor = 1.5,
+}) {
+  final groups = <String, List<StatsMeter>>{};
+  for (final e in events) {
+    if (e.usage == null) continue;
+    final key = '${e.contractId}|${e.kind}';
+    groups.putIfAbsent(key, () => <StatsMeter>[]).add(e);
+  }
+  final result = <AnomalyPoint>[];
+  for (final group in groups.values) {
+    group.sort((a, b) => a.readingDate.compareTo(b.readingDate));
+    for (var i = 3; i < group.length; i++) {
+      final prev = group.sublist(i - 3, i);
+      final avg = prev.fold<double>(0, (s, e) => s + e.usage!) / 3;
+      final cur = group[i];
+      if (avg > 0 && cur.usage! > avg * factor) {
+        result.add(AnomalyPoint(
+          label: _monthLabel(cur.readingDate.year * 12 + cur.readingDate.month - 1),
+          kind: cur.kind,
+          contractId: cur.contractId,
+          usage: cur.usage!,
+          baselineAvg: avg,
+          ratio: cur.usage! / avg,
+        ));
+      }
+    }
+  }
+  return result;
 }
 
 /// 月度聚合行（堆叠柱状图数据源）
@@ -126,6 +184,59 @@ List<MonthlyAgg> monthlyAggregate(
         totalCents: map[k]![4],
       ),
   ];
+}
+
+/// 把月度趋势按季度聚合（F-31：超过 24 期自动调用）。
+/// 季度标签用 yyyy-Qn；用量/金额按季度求和，null 点不参与求和但若整季度无数据则保留 null。
+List<UtilityPoint> quarterlyTrend(List<UtilityPoint> points) {
+  final buckets = <int, List<UtilityPoint>>{};
+  for (final p in points) {
+    final parts = p.label.split('-');
+    final y = int.parse(parts[0]);
+    final m = int.parse(parts[1]);
+    final q = (m - 1) ~/ 3 + 1;
+    buckets.putIfAbsent(y * 10 + q, () => <UtilityPoint>[]).add(p);
+  }
+  final keys = buckets.keys.toList()..sort();
+  return [
+    for (final k in keys)
+      UtilityPoint(
+        label: '${k ~/ 10}-Q${k % 10}',
+        waterUsage: _sumOrNull(buckets[k]!.map((p) => p.waterUsage)),
+        waterCents: _sumOrNull(buckets[k]!.map((p) => p.waterCents)),
+        elecUsage: _sumOrNull(buckets[k]!.map((p) => p.elecUsage)),
+        elecCents: _sumOrNull(buckets[k]!.map((p) => p.elecCents)),
+      ),
+  ];
+}
+
+/// 可空数值序列求和：全为 null 时返回 null，否则忽略 null 累加。
+double? _sumOrNull(Iterable<double?> values) {
+  var hasValue = false;
+  var sum = 0.0;
+  for (final v in values) {
+    if (v != null) {
+      hasValue = true;
+      sum += v;
+    }
+  }
+  return hasValue ? sum : null;
+}
+
+/// 按窗口裁剪趋势点（[months] <= 0 = 全部）。
+/// 窗口起点对齐自然月，与 monthlyAggregate 一致。
+List<UtilityPoint> limitTrendPoints(
+  List<UtilityPoint> points, {
+  required int months,
+  required DateTime today,
+}) {
+  if (months <= 0) return points;
+  final startKey = today.year * 12 + today.month - 1 - months + 1;
+  return points.where((p) {
+    final parts = p.label.split('-');
+    final key = int.parse(parts[0]) * 12 + int.parse(parts[1]) - 1;
+    return key >= startKey;
+  }).toList();
 }
 
 /// 统计卡汇总（已交合计/期数、未交期数）

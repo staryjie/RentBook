@@ -118,6 +118,99 @@ void main() {
       expect(r[2].elecUsage, closeTo(129.2, 0.01));
     });
   });
+
+  group('detectAnomalies（F-34 异常用量检测）', () {
+    test('第 4 期用量 > 前 3 期均值 ×1.5 时标记', () {
+      final r = detectAnomalies([
+        _meter(DateTime(2026, 1, 15), kind: 'water', prev: 100, cur: 110, price: 5.5),
+        _meter(DateTime(2026, 2, 15), kind: 'water', prev: 110, cur: 120, price: 5.5),
+        _meter(DateTime(2026, 3, 15), kind: 'water', prev: 120, cur: 130, price: 5.5),
+        _meter(DateTime(2026, 4, 15), kind: 'water', prev: 130, cur: 170, price: 5.5),
+      ]);
+      // 前 3 期用量 10/10/10 均值 10，本期 40 > 15 → 标记
+      expect(r.length, 1);
+      expect(r.first.label, '2026-04');
+      expect(r.first.kind, 'water');
+      expect(r.first.usage, closeTo(40, 0.01));
+      expect(r.first.baselineAvg, closeTo(10, 0.01));
+      expect(r.first.ratio, closeTo(4, 0.01));
+    });
+
+    test('未超阈值不标记；跨合同分组互不干扰', () {
+      final events = <StatsMeter>[];
+      for (final c in [1, 2]) {
+        for (var m = 1; m <= 3; m++) {
+          events.add(_meter(DateTime(2026, m, 15), kind: 'electricity',
+              prev: 100.0 + (m - 1) * 100, cur: 100.0 + m * 100, price: 1.2, c: c));
+        }
+        // 合同 1 正常 100；合同 2 突增 200（> 100×1.5）
+        events.add(_meter(DateTime(2026, 4, 15), kind: 'electricity',
+            prev: 400, cur: c == 1 ? 500 : 600, price: 1.2, c: c));
+      }
+      final r = detectAnomalies(events);
+      expect(r.length, 1);
+      expect(r.first.contractId, 2);
+      expect(r.first.label, '2026-04');
+    });
+
+    test('不足 4 期或无基线事件不标记', () {
+      expect(detectAnomalies([
+        _meter(DateTime(2026, 1, 15), kind: 'water', prev: 0, cur: 100, price: 5.5),
+        _meter(DateTime(2026, 2, 15), kind: 'water', prev: 100, cur: 140, price: 5.5),
+      ]), isEmpty);
+    });
+  });
+
+  group('quarterlyTrend（F-31 季度聚合）', () {
+    test('月度点按季度求和，标签为 yyyy-Qn', () {
+      final r = quarterlyTrend([
+        const UtilityPoint(
+            label: '2026-01', waterUsage: 10, waterCents: 55,
+            elecUsage: 100, elecCents: 120),
+        const UtilityPoint(
+            label: '2026-02', waterUsage: 11, waterCents: 60.5,
+            elecUsage: 110, elecCents: 132),
+        const UtilityPoint(
+            label: '2026-04', waterUsage: 12, waterCents: 66,
+            elecUsage: 120, elecCents: 144),
+      ]);
+      expect(r.map((e) => e.label).toList(), ['2026-Q1', '2026-Q2']);
+      expect(r[0].waterUsage, closeTo(21, 0.01));
+      expect(r[0].elecCents, closeTo(252, 0.01));
+      expect(r[1].waterUsage, closeTo(12, 0.01));
+    });
+
+    test('整季度无数据时保留 null，不虚增 0', () {
+      final r = quarterlyTrend([
+        const UtilityPoint(
+            label: '2026-01', waterUsage: null, waterCents: null,
+            elecUsage: null, elecCents: null),
+      ]);
+      expect(r.single.waterUsage, isNull);
+      expect(r.single.elecCents, isNull);
+    });
+  });
+
+  group('limitTrendPoints（F-30 时间窗裁剪）', () {
+    final points = [
+      const UtilityPoint(label: '2026-06', waterUsage: 1, waterCents: 1,
+          elecUsage: 1, elecCents: 1),
+      const UtilityPoint(label: '2026-11', waterUsage: 2, waterCents: 2,
+          elecUsage: 2, elecCents: 2),
+      const UtilityPoint(label: '2026-12', waterUsage: 3, waterCents: 3,
+          elecUsage: 3, elecCents: 3),
+    ];
+    test('months <= 0 返回全部', () {
+      expect(limitTrendPoints(points, months: 0, today: DateTime(2026, 12, 6)),
+          points);
+    });
+
+    test('按自然月裁剪窗口外点', () {
+      final r = limitTrendPoints(points,
+          months: 2, today: DateTime(2026, 12, 6));
+      expect(r.map((e) => e.label).toList(), ['2026-11', '2026-12']);
+    });
+  });
 }
 
 /// 构造测试用账单
@@ -138,11 +231,14 @@ StatsBill _bill(int id, DateTime due,
 }
 
 /// 构造测试用抄表事件
-StatsMeter _meter(DateTime date, {required String kind, required double prev, required double cur, required double price}) =>
+StatsMeter _meter(DateTime date,
+        {required String kind, required double prev, required double cur,
+        required double price, int c = 1}) =>
     StatsMeter(
       readingDate: date,
       kind: kind,
       // prev=0 视作无基线（首期）：与 StatsRepository._usageOf 口径一致
       usage: prev == 0 ? null : cur - prev,
       unitPrice: price,
+      contractId: c,
     );
