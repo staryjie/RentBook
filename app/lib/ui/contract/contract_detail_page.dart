@@ -19,6 +19,7 @@ import '../../core/palette.dart';
 import '../../data/app_database.dart';
 import '../../domain/attachment.dart';
 import '../../domain/contract.dart';
+import '../../domain/payment_day.dart';
 import '../../providers/providers.dart';
 import 'payment_day_picker.dart';
 
@@ -764,7 +765,7 @@ class _AttachmentsCardState extends ConsumerState<_AttachmentsCard> {
       await ref.read(contractRepositoryProvider).addAttachment(
             contractId: widget.contractId,
             filePath: path,
-            mimeType: _mimeType(file),
+            mimeType: await _detectMime(path, file.extension),
           );
       await _load();
       if (mounted) {
@@ -872,7 +873,20 @@ class _AttachmentsCardState extends ConsumerState<_AttachmentsCard> {
 
   String _fileName(String path) => attachmentFileName(path);
 
-  String _mimeType(PlatformFile file) => attachmentMimeType(file.extension);
+  /// 读取文件头 16 字节判定 MIME（魔数优先，扩展名仅兜底）。
+  ///
+  /// 只读首个分块的前 16 字节，不把整个附件读进内存；读取失败回退扩展名。
+  Future<String> _detectMime(String path, String? extension) async {
+    try {
+      final firstChunk = await File(path).openRead().take(1).first;
+      return attachmentMimeFromBytes(
+        firstChunk.length > 16 ? firstChunk.sublist(0, 16) : firstChunk,
+        extension: extension,
+      );
+    } catch (_) {
+      return attachmentMimeType(extension);
+    }
+  }
 }
 
 // ============ 通用分区卡 ============
@@ -1759,15 +1773,10 @@ class _PaydaySheetState extends ConsumerState<_PaydaySheet> {
       final period = await ref
           .read(billingRepositoryProvider)
           .currentPeriod(widget.contractId);
-      final next = period == null
-          ? DateTime.now().add(const Duration(days: 1))
-          : period.periodEnd.add(const Duration(days: 1));
-      if (mounted) setState(() => _effectiveFrom = next);
+      // 有账期取期末+1天；无账期（含查询异常）统一退化为「明天 00:00」
+      if (mounted) setState(() => _effectiveFrom = nextEffectiveDate(period?.periodEnd));
     } catch (_) {
-      if (mounted) {
-        setState(() =>
-            _effectiveFrom = DateTime.now().add(const Duration(days: 1)));
-      }
+      if (mounted) setState(() => _effectiveFrom = nextEffectiveDate(null));
     }
   }
 

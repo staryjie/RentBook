@@ -217,6 +217,22 @@ void main() {
   });
 
   group('原型对齐：交租日/租期/租房方式/分摊规则/附件', () {
+    test('nextPeriodStart 有账期时取期末次日 00:00（剥离 23:59:59）', () async {
+      await db.into(db.billingPeriods).insert(BillingPeriodsCompanion.insert(
+            contractId: contractId,
+            periodStart: DateTime(2026, 3, 1),
+            periodEnd: DateTime(2026, 3, 31, 23, 59, 59),
+            dueDate: DateTime(2026, 3, 15),
+          ));
+      expect(await repo.nextPeriodStart(contractId), DateTime(2026, 4, 1));
+    });
+
+    test('changePaymentDay 无账期时 nextPeriodStart 退化为明天 00:00', () async {
+      final next = await repo.nextPeriodStart(contractId);
+      final tomorrow = DateTime.now().add(const Duration(days: 1));
+      expect(next, DateTime(tomorrow.year, tomorrow.month, tomorrow.day));
+    });
+
     test('changePaymentDay 写历史并同步合同，校验范围', () async {
       await repo.changePaymentDay(
         contractId: contractId,
