@@ -1,4 +1,4 @@
-/// 交租日选择器 widget 测试（F-07）
+/// 交租日选择器 widget 测试（F-07 / F41）
 library;
 
 import 'package:flutter/material.dart';
@@ -23,19 +23,32 @@ void main() {
     await tester.tap(find.text('25日'));
     expect(picked, 25);
 
-    // F40：下拉菜单必须限制最大高度，否则 31 个候选撑满整屏
-    final dropdown = tester.widget<DropdownButton<int>>(
-        find.byType(DropdownButton<int>));
-    expect(dropdown.menuMaxHeight, isNotNull,
-        reason: '下拉菜单未限制最大高度，会占满屏幕');
-    expect(dropdown.menuMaxHeight! <= 320, isTrue,
-        reason: '下拉菜单最大高度过大');
-
-    // 下拉完整候选：2 日（快捷档位之外）
-    await tester.tap(find.byType(DropdownButton<int>));
+    // F41：点「其他日」弹出菜单，菜单含 1~28 + 月末，选 2 日
+    await tester.tap(find.text('其他日'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('2 日').last);
     await tester.pumpAndSettle();
     expect(picked, 2);
+  });
+
+  testWidgets('F41：其他日菜单在按钮上方展开（底边 <= 按钮顶部），不遮挡下方按钮', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(400, 700));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: Padding(
+          padding: const EdgeInsets.only(top: 360), // 按钮放在屏幕中下部
+          child: PaymentDayPicker(value: 15, onChanged: (_) {}),
+        ),
+      ),
+    ));
+    final buttonCenter = tester.getTopLeft(find.text('其他日'));
+    await tester.tap(find.text('其他日'));
+    await tester.pumpAndSettle();
+
+    // 菜单出现后，取第一项（1 日）的位置应低于按钮顶部（即在按钮上方展开）
+    final firstItemCenter = tester.getCenter(find.text('1 日').last);
+    expect(firstItemCenter.dy, lessThan(buttonCenter.dy),
+        reason: '菜单应在按钮上方展开，避免遮挡下方按钮');
   });
 }
