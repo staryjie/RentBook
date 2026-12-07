@@ -2,6 +2,23 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:rentbook/domain/stats_engine.dart';
 
 void main() {
+  group('billsOfMonth（点柱选账单筛选）', () {
+    test('按 dueDate 自然月筛选，忽略年份不同的同月', () {
+      final bills = [
+        _bill(1, DateTime(2026, 11, 14)),
+        _bill(2, DateTime(2026, 11, 20)),
+        _bill(3, DateTime(2026, 12, 15)),
+        _bill(4, DateTime(2025, 11, 15)),
+      ];
+      final r = billsOfMonth(bills, '2026-11');
+      expect(r.map((e) => e.id), [1, 2]);
+    });
+
+    test('无匹配月份返回空', () {
+      expect(billsOfMonth([_bill(1, DateTime(2026, 1, 15))], '2026-11'), isEmpty);
+    });
+  });
+
   group('monthlyAggregate（按月聚合账单）', () {
     test('空列表返回空', () {
       final r = monthlyAggregate([], months: 6, today: DateTime(2026, 12, 6));

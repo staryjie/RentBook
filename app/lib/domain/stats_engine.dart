@@ -153,6 +153,14 @@ String _monthLabel(int yearMonthKey) {
   return '$y-${m.toString().padLeft(2, '0')}';
 }
 
+/// 取指定 yyyy-MM 月份的账单（按 dueDate 所在自然月匹配，点柱选账单弹窗用）。
+/// 一个月可能有多张账单（跨合同衔接），故返回列表。
+List<StatsBill> billsOfMonth(List<StatsBill> bills, String label) => bills
+    .where((b) =>
+        '${b.dueDate.year}-${b.dueDate.month.toString().padLeft(2, '0')}' ==
+        label)
+    .toList();
+
 /// 按月聚合账单（dueDate 所在自然月；同月多账单合并；窗口外排除）
 /// [months] 窗口大小，[today] 用于计算窗口起点。
 List<MonthlyAgg> monthlyAggregate(

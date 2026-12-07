@@ -310,4 +310,12 @@ app_settings KV 设置（通知开关/时间/提前天数组合等）
 - **F-35 跨合同口径**：新增 `statsScopeProvider`（current/all）+ `statsActiveContractIdProvider`（从 contracts 流取 active id）；切换按钮 `当前合同 ▾ / 全部历史 ▾`；Repository 按 contractId 过滤账单与抄表，`StatsMeter` 补 `contractId` 字段供异常分组。
 - **F-32 验证**：饼图口径切换此前已实现（`_DonutCard`），本轮仅补 widget 测试钉住，无功能改动。
 - **测试/静态检查**：新增 `stats_repository_test.dart`（3 项：contractId 过滤/months 窗口/抄表回填 contractId）；`stats_engine_test.dart` 补 9 项（detectAnomalies 3、quarterlyTrend 2、limitTrendPoints 2 等）；`stats_widget_test.dart` 新建（1 项：统计卡/时间窗/口径切换/空态图表，用 `tester.drag` 滚出视口外折线卡并 `findsWidgets` 兼容懒加载）。全量 `flutter --no-version-check test --no-pub` → **200 项全通过**；`flutter --no-version-check analyze --no-pub` → 0 issue。
-- **已知不足**：① 真机逐页截图回归受 ACL 设备 `adb input tap` 限制（内容区点击无效），界面靠 widget 测试钉住；② 统计图表交互（点柱进当月明细）在原型中有，Flutter 侧柱状图仍为静态展示，待后续补点击手势。
+- **已知不足**：真机逐页截图回归受 ACL 设备 `adb input tap` 限制（内容区点击无效），界面靠 widget 测试钉住。（原「点柱进明细」不足已在 M13 修复）
+
+## 16. M13 柱状图点柱进当月明细（2026-12-07，分支 feature/F30-柱状图点柱进明细）
+
+- **交互**：`_BarCard` 的 `BarTouchData.touchCallback` 监听 `FlTapUpEvent`，取 `touchedBarGroupIndex` 对应 `MonthlyAgg.label`（yyyy-MM），弹出 `showModalBottomSheet` 列出该月账单供选择（点击某条 → `context.push('/bills/${id}')` 进详情）。
+- **纯函数**：新增 `domain/stats_engine.dart::billsOfMonth(List<StatsBill>, String label)` 按 `dueDate` 所在自然月匹配（忽略年份不同的同月），一个月多张账单（衔接合同）全部列出。
+- **选型确认**：曾给出「跳列表按该月筛选 / 直接进详情 / 弹窗选账单再进详情」三方案，用户选第三（弹窗选后详情），最贴合原型 `nav('s-bill')` 且覆盖一月多账单。
+- **测试/静态检查**：`stats_engine_test.dart` 补 2 项（自然月匹配含跨年同月排除、无匹配返回空）；复跑 `flutter --no-version-check test --no-pub` → **202 项全通过**，`flutter --no-version-check analyze --no-pub` → 0 issue。
+- **文档**：FEATURES.md F-30 验收标准同步为弹窗选账单进详情。

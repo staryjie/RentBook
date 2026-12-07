@@ -1,6 +1,7 @@
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:rentbook/core/money.dart';
 import 'package:rentbook/core/palette.dart';
 import 'package:rentbook/core/theme.dart';
@@ -222,7 +223,7 @@ class _BarCard extends StatelessWidget {
               children: [
                 SizedBox(
                   height: 220,
-                  child: BarChart(_barData(data)),
+                  child: BarChart(_barData(data, context)),
                 ),
                 const SizedBox(height: 10),
                 Wrap(
@@ -246,7 +247,7 @@ class _BarCard extends StatelessWidget {
     );
   }
 
-  BarChartData _barData(List<MonthlyAgg> data) {
+  BarChartData _barData(List<MonthlyAgg> data, BuildContext context) {
     // 金额统一换算为「元」展示（分 → 元）
     double yuan(int cents) => cents / 100;
     return BarChartData(
@@ -290,6 +291,17 @@ class _BarCard extends StatelessWidget {
         touchTooltipData: BarTouchTooltipData(
           getTooltipItem: (group, gi, rod, ri) => _tooltip(group.x.toInt(), data),
         ),
+        // F-30 点柱进明细：点击柱子弹出该月账单列表供选择
+        touchCallback: (event, response) {
+          if (event is FlTapUpEvent &&
+              response != null &&
+              response.spot != null &&
+              response.spot!.touchedBarGroupIndex >= 0 &&
+              response.spot!.touchedBarGroupIndex < data.length) {
+            final label = data[response.spot!.touchedBarGroupIndex].label;
+            _showMonthBills(context, label);
+          }
+        },
       ),
       barGroups: [
         for (var i = 0; i < data.length; i++)
@@ -323,6 +335,57 @@ class _BarCard extends StatelessWidget {
   double _maxYuan(List<MonthlyAgg> data) {
     final max = data.fold<int>(0, (m, d) => d.totalCents > m ? d.totalCents : m);
     return max <= 0 ? 100 : (max / 100) * 1.15;
+  }
+
+  /// 点柱后弹出该月账单列表（一个月可能有多张），点击某条进详情
+  void _showMonthBills(BuildContext context, String label) {
+    final monthBills = billsOfMonth(bills, label);
+    if (monthBills.isEmpty) return;
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Container(
+        decoration: BoxDecoration(
+          color: appPalette(ctx, PaletteSlot.card),
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(18)),
+        ),
+        padding: const EdgeInsets.fromLTRB(16, 18, 16, 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('$label 账单（${monthBills.length} 张）',
+                style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    color: appPalette(ctx, PaletteSlot.textPrimary))),
+            const SizedBox(height: 12),
+            ...monthBills.map((b) => ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: CircleAvatar(
+                    backgroundColor: b.paid
+                        ? RentBookColors.primary.withOpacity(0.15)
+                        : const Color(0xFFFF9500).withOpacity(0.15),
+                    child: Icon(
+                      b.paid ? Icons.check_circle : Icons.schedule,
+                      color: b.paid ? RentBookColors.primary : const Color(0xFFFF9500),
+                      size: 20,
+                    ),
+                  ),
+                  title: Text('交租日 ${b.dueDate.month}月${b.dueDate.day}日 · ${formatCents(b.totalCents)}',
+                      style: const TextStyle(fontSize: 14)),
+                  subtitle: Text(b.paid ? '已交' : '待交',
+                      style: const TextStyle(fontSize: 12, color: Color(0xFF8E8E93))),
+                  trailing: const Icon(Icons.chevron_right, size: 18),
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    context.push('/bills/${b.id}');
+                  },
+                )),
+          ],
+        ),
+      ),
+    );
   }
 
   BarTooltipItem? _tooltip(int index, List<MonthlyAgg> data) {
