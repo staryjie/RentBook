@@ -191,7 +191,13 @@ class _ContractEditPageState extends ConsumerState<ContractEditPage> {
               content:
                   Text(widget.contractId == null ? '合同已创建' : '合同已保存（价格自下期生效）')),
         );
-        context.go('/home');
+        // 编辑已有合同：返回来源（通常是合同详情）并让刷新逻辑重新读取价格。
+        // 新建合同：无来源可返回，回首页。
+        if (widget.contractId != null && context.canPop()) {
+          context.pop(true);
+        } else {
+          context.go('/home');
+        }
       }
     } finally {
       if (mounted) setState(() => _saving = false);

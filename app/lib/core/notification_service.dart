@@ -1,4 +1,5 @@
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:flutter/services.dart';
 import 'package:timezone/data/latest_all.dart' as tz;
 import 'package:timezone/timezone.dart' as tz;
 
@@ -15,6 +16,10 @@ class NotificationService {
   static final NotificationService instance = NotificationService._();
 
   final FlutterLocalNotificationsPlugin _plugin = FlutterLocalNotificationsPlugin();
+
+  /// 打开系统通知设置页用的 MethodChannel（原生侧实现，避免引入 url_launcher 依赖）。
+  static const MethodChannel _settingsChannel =
+      MethodChannel('com.staryjie.rentbook/settings');
 
   bool _inited = false;
 
@@ -51,6 +56,34 @@ class NotificationService {
       return await android.requestNotificationsPermission() ?? false;
     }
     return false;
+  }
+
+  /// 查询当前通知权限（只读取，不弹窗）。
+  /// 供页面判断是否需要展示「去系统设置开启」引导卡。
+  Future<bool> hasPermission() async {
+    final ios = _plugin
+        .resolvePlatformSpecificImplementation<IOSFlutterLocalNotificationsPlugin>();
+    if (ios != null) {
+      final settings = await ios.checkPermissions();
+      // flutter_local_notifications 19.x 用 isEnabled/isAlertEnabled，旧版 alert 字段已移除。
+      return settings?.isEnabled ?? false;
+    }
+    final android = _plugin
+        .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+    if (android != null) {
+      return await android.areNotificationsEnabled() ?? false;
+    }
+    return false;
+  }
+
+  /// 打开系统通知设置页（用户拒绝权限后引导跳转）。
+  Future<void> openSystemSettings() async {
+    // 插件 19.5.0 无 openNotificationSettings API，改走自建 MethodChannel。
+    try {
+      await _settingsChannel.invokeMethod<void>('openNotificationSettings');
+    } on MissingPluginException {
+      // 原生未实现时静默降级：用户仍可手动进系统设置开启。
+    }
   }
 
   static void Function(String payload)? _onTapHandler;

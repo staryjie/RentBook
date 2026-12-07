@@ -651,6 +651,29 @@ class BillingRepository {
     return usages.reduce((a, b) => a + b) / usages.length;
   }
 
+  /// 上一期真实用量（F-34 录入页实时异常对比：本期用量 > 上期用量 ×1.15）。
+  /// 口径与 recentUsageAverage 一致：reading - (newMeterBase ?? previousReading)，
+  /// 基线为 0 或用量非正时视为无有效历史，返回 null。
+  Future<double?> lastUsage(int contractId, MeterKind kind) async {
+    final rows = await (_db.select(_db.meterEvents)
+          ..where((t) =>
+              t.contractId.equals(contractId) &
+              t.kind.equalsValue(kind) &
+              t.isEstimate.equals(false))
+          ..orderBy([
+            (t) => OrderingTerm.desc(t.readingDate),
+            (t) => OrderingTerm.desc(t.id),
+          ])
+          ..limit(1))
+        .get();
+    if (rows.isEmpty) return null;
+    final r = rows.first;
+    final base = r.newMeterBase ?? r.previousReading;
+    if (base <= 0) return null;
+    final usage = r.reading - base;
+    return usage > 0 ? usage : null;
+  }
+
   /// 未计费预估（房租整月 + 已启用固定项 + 近 3 期水电均值）
   Future<EstimateResult> estimateCurrent(int contractId) async {
     final contract = await (_db.select(_db.contracts)

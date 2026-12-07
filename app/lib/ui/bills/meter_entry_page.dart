@@ -67,6 +67,9 @@ class _MeterEntryPageState extends ConsumerState<MeterEntryPage> {
   // F-34 实时异常对比：近 3 期真实用量均值（录入时即时提示，不等生成账单）
   double? _waterAvg3;
   double? _elecAvg3;
+  // 上一期真实用量（本期 > 上期×1.15 即提示；无历史时退化为绝对阈值）
+  double? _waterLastUsage;
+  double? _elecLastUsage;
 
   @override
   void initState() {
@@ -102,6 +105,8 @@ class _MeterEntryPageState extends ConsumerState<MeterEntryPage> {
           widget.contractId, MeterKind.water);
       final elecAvg = await _repo.recentUsageAverage(
           widget.contractId, MeterKind.electricity);
+      final waterLast = await _repo.lastUsage(widget.contractId, MeterKind.water);
+      final elecLast = await _repo.lastUsage(widget.contractId, MeterKind.electricity);
       if (!mounted) return;
       setState(() {
         // 换表后基线取新表底数（newMeterBase），否则取上期读数：
@@ -118,6 +123,8 @@ class _MeterEntryPageState extends ConsumerState<MeterEntryPage> {
         _fixedCents = fees.fold(0, (sum, f) => sum + f.amountCents);
         _waterAvg3 = waterAvg;
         _elecAvg3 = elecAvg;
+        _waterLastUsage = waterLast;
+        _elecLastUsage = elecLast;
         _loading = false;
       });
     } catch (e) {
@@ -259,6 +266,8 @@ class _MeterEntryPageState extends ConsumerState<MeterEntryPage> {
             fixedCents: _fixedCents,
             waterAvg3: _waterAvg3,
             elecAvg3: _elecAvg3,
+            waterLastUsage: _waterLastUsage,
+            elecLastUsage: _elecLastUsage,
           ),
         ),
         const SizedBox(height: 18),
@@ -836,15 +845,19 @@ class _PhotoStrip extends StatelessWidget {
                     ),
                   ],
                 )
-              : ClipRRect(
+                : ClipRRect(
                   borderRadius: BorderRadius.circular(10),
-                  child: SizedBox(
+                  // 修复：原 BoxFit.cover 按宽度铺满并裁掉上下，底部水印条被裁掉，
+                  // 用户只看到 UI 标签而看不到照片内水印。改 contain + 深色底，
+                  // 整张含水印照片完整可见。
+                  child: Container(
+                    color: Colors.black,
                     width: double.infinity,
-                    height: 132,
+                    height: 168,
                     child: Stack(
                       fit: StackFit.expand,
                       children: [
-                        Image.memory(preview!, fit: BoxFit.cover),
+                        Image.memory(preview!, fit: BoxFit.contain),
                         Positioned(
                           top: 6,
                           right: 6,
@@ -859,21 +872,6 @@ class _PhotoStrip extends StatelessWidget {
                               child: const Icon(Icons.close,
                                   size: 14, color: Colors.white),
                             ),
-                          ),
-                        ),
-                        Positioned(
-                          left: 6,
-                          bottom: 6,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 8, vertical: 3),
-                            decoration: BoxDecoration(
-                              color: Colors.black54,
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: const Text('已加时间水印',
-                                style: TextStyle(
-                                    fontSize: 11, color: Colors.white)),
                           ),
                         ),
                       ],
@@ -899,6 +897,8 @@ class _PreviewCard extends StatelessWidget {
     this.fixedCents = 0,
     this.waterAvg3,
     this.elecAvg3,
+    this.waterLastUsage,
+    this.elecLastUsage,
   });
 
   final double? water;
@@ -911,6 +911,8 @@ class _PreviewCard extends StatelessWidget {
   final int fixedCents;
   final double? waterAvg3; // F-34 近 3 期用水均值
   final double? elecAvg3; // F-34 近 3 期用电均值
+  final double? waterLastUsage; // 上期真实用水量
+  final double? elecLastUsage; // 上期真实用电量
 
   @override
   Widget build(BuildContext context) {
@@ -923,11 +925,20 @@ class _PreviewCard extends StatelessWidget {
     final waterCost = waterUsage != null ? (waterUsage * waterPrice * 100).round() : null;
     final elecCost = elecUsage != null ? (elecUsage * elecPrice * 100).round() : null;
     final total = (waterCost ?? 0) + (elecCost ?? 0);
-    // F-34：本期用量 > 近 3 期均值 ×1.5 时，录入页即时提示
-    final waterAbnormal = waterUsage != null &&
-        waterAvg3 != null && waterAvg3! > 0 && waterUsage > waterAvg3! * 1.5;
-    final elecAbnormal = elecUsage != null &&
-        elecAvg3 != null && elecAvg3! > 0 && elecUsage > elecAvg3! * 1.5;
+    // F-34/F-35：异常提示三口径，命中任一即提示（只提示不拦截，用户二次确认后照记）：
+    //   1) 近 3 期均值 ×1.5（有历史时）
+    //   2) 上期用量 ×1.15（测试清单口径）
+    //   3) 绝对阈值：水单月 >200 m³ / 电单月 >2000 kWh（无任何历史时的兜底）
+    bool abnormal(double? usage, double? avg3, double? last, double absolute) {
+      if (usage == null) return false;
+      if (avg3 != null && avg3 > 0 && usage > avg3 * 1.5) return true;
+      if (last != null && last > 0 && usage > last * 1.15) return true;
+      return usage > absolute;
+    }
+    final waterAbnormal =
+        abnormal(waterUsage, waterAvg3, waterLastUsage, 200);
+    final elecAbnormal =
+        abnormal(elecUsage, elecAvg3, elecLastUsage, 2000);
 
     String arrow(double? last, double? now) =>
         (last != null && now != null) ? '${_fmt(last)} → ${_fmt(now)}' : '—';
@@ -956,7 +967,7 @@ class _PreviewCard extends StatelessWidget {
           if (waterAbnormal || elecAbnormal) ...[
             const SizedBox(height: 6),
             Text(
-              '❗ ${waterAbnormal ? '用水' : ''}${waterAbnormal && elecAbnormal ? '、' : ''}${elecAbnormal ? '用电' : ''}较近 3 期均值偏高，请核对读数',
+              '❗ ${waterAbnormal ? '用水' : ''}${waterAbnormal && elecAbnormal ? '、' : ''}${elecAbnormal ? '用电' : ''}量明显偏高（对比历史/常规用量），请核对读数；确认无误可直接生成账单',
               style: const TextStyle(fontSize: 12, color: Color(0xFFFF9500)),
             ),
           ],

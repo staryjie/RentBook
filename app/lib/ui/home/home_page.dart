@@ -186,7 +186,7 @@ class _HeroCard extends ConsumerWidget {
     final leftDays = contract.daysUntilEnd(now);
 
     return InkWell(
-      onTap: () => GoRouter.of(context).go('/contracts/${contract.id}'),
+      onTap: () => context.push('/contracts/${contract.id}'),
       borderRadius: BorderRadius.circular(18),
       child: Container(
         margin: const EdgeInsets.fromLTRB(16, 8, 16, 12),

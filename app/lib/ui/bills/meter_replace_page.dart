@@ -92,7 +92,20 @@ class _MeterReplacePageState extends ConsumerState<MeterReplacePage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('换表登记')),
+      appBar: AppBar(
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back),
+          tooltip: '返回',
+          onPressed: () {
+            if (context.canPop()) {
+              context.pop();
+            } else {
+              context.go('/contracts/${widget.contractId}');
+            }
+          },
+        ),
+        title: const Text('换表登记'),
+      ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : (_loadError != null ? _buildLoadError() : _buildForm()),
@@ -396,7 +409,11 @@ class _MeterReplacePageState extends ConsumerState<MeterReplacePage> {
             note: note.toString(),
           );
       if (!mounted) return;
-      context.pop();
+      if (context.canPop()) {
+        context.pop();
+      } else {
+        context.go('/contracts/${widget.contractId}');
+      }
       messenger.showSnackBar(SnackBar(
         content: Text('换表已登记：后续录入新表读数将以底数 ${_fmt(base)} 为基线'),
       ));

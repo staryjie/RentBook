@@ -34,18 +34,37 @@ class ContractDetailPage extends ConsumerStatefulWidget {
 }
 
 class _ContractDetailPageState extends ConsumerState<ContractDetailPage> {
+  /// 编辑合同/调价返回后递增，驱动价格卡与概览卡重新读取（改价自下期生效，需立即展示新价）。
+  int _priceRevision = 0;
+
+  Future<void> _openEdit() async {
+    await context.push('/contracts/${widget.id}/edit');
+    if (mounted) setState(() => _priceRevision++);
+  }
+
   @override
   Widget build(BuildContext context) {
     final db = ref.watch(appDatabaseProvider);
     final roommates = ref.watch(contractRepositoryProvider).watchRoommates(widget.id);
     return Scaffold(
       appBar: AppBar(
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back),
+          tooltip: '返回',
+          onPressed: () {
+            if (context.canPop()) {
+              context.pop();
+            } else {
+              context.go('/home');
+            }
+          },
+        ),
         title: const Text('合同详情'),
         actions: [
           IconButton(
             icon: const Icon(Icons.edit_outlined),
             tooltip: '编辑合同',
-            onPressed: () => context.push('/contracts/${widget.id}/edit'),
+            onPressed: _openEdit,
           ),
         ],
       ),
@@ -91,7 +110,11 @@ class _ContractDetailPageState extends ConsumerState<ContractDetailPage> {
               const SizedBox(height: 12),
               _RoommatesCard(contractId: widget.id, stream: roommates),
               const SizedBox(height: 12),
-              _PriceCard(contractId: widget.id, rentCents: c.monthlyRentCents),
+              _PriceCard(
+                contractId: widget.id,
+                rentCents: c.monthlyRentCents,
+                revision: _priceRevision,
+              ),
               const SizedBox(height: 12),
               _AttachmentsCard(contractId: widget.id),
               const SizedBox(height: 12),
@@ -562,10 +585,15 @@ class _RoommatesCard extends StatelessWidget {
 // ============ 价格卡（当前单价 + 调价入口） ============
 
 class _PriceCard extends ConsumerStatefulWidget {
-  const _PriceCard({required this.contractId, required this.rentCents});
+  const _PriceCard({
+    required this.contractId,
+    required this.rentCents,
+    this.revision = 0,
+  });
 
   final int contractId;
   final int rentCents;
+  final int revision;
 
   @override
   ConsumerState<_PriceCard> createState() => _PriceCardState();
@@ -573,6 +601,7 @@ class _PriceCard extends ConsumerStatefulWidget {
 
 class _PriceCardState extends ConsumerState<_PriceCard> {
   PriceHistoryData? _current;
+  PriceHistoryData? _pending;
 
   @override
   void initState() {
@@ -580,16 +609,45 @@ class _PriceCardState extends ConsumerState<_PriceCard> {
     _load();
   }
 
+  @override
+  void didUpdateWidget(covariant _PriceCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.revision != widget.revision ||
+        oldWidget.rentCents != widget.rentCents) {
+      _load();
+    }
+  }
+
   Future<void> _load() async {
-    final p = await ref
-        .read(contractRepositoryProvider)
-        .currentPrice(widget.contractId);
-    if (mounted) setState(() => _current = p);
+    final repo = ref.read(contractRepositoryProvider);
+    final history = await repo.priceHistory(widget.contractId);
+    final now = DateTime.now();
+    // 价格史按 effectiveFrom 倒序：第一条即「最新一条」（改价后立即出现）。
+    // 生效日 > 今天的是「下期待生效」，<= 今天的是「当前生效」。
+    PriceHistoryData? current;
+    PriceHistoryData? pending;
+    for (final row in history) {
+      if (row.effectiveFrom.isAfter(now)) {
+        pending ??= row;
+      } else {
+        current ??= row;
+        break;
+      }
+    }
+    if (mounted) {
+      setState(() {
+        _current = current;
+        _pending = pending;
+      });
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final p = _current;
+    // 主显示优先展示「最新一条价格」（用户刚改的价，立即可见）；
+    // 若该价生效日在未来，额外标注下期生效 + 本期仍按旧价。
+    final latest = _pending ?? _current;
+    final current = _current;
     return _SectionCard(
       title: '💵 当前价格',
       trailing: TextButton(
@@ -599,8 +657,8 @@ class _PriceCardState extends ConsumerState<_PriceCard> {
           builder: (_) => _ChangePriceSheet(
             contractId: widget.contractId,
             rentCents: widget.rentCents,
-            water: p?.waterUnitPrice ?? 0,
-            elec: p?.elecUnitPrice ?? 0,
+            water: latest?.waterUnitPrice ?? 0,
+            elec: latest?.elecUnitPrice ?? 0,
           ),
         ).then((_) => _load()),
         child: const Text('调价'),
@@ -611,17 +669,47 @@ class _PriceCardState extends ConsumerState<_PriceCard> {
             Expanded(child: _priceCell('房租', formatCents(widget.rentCents))),
             Expanded(
                 child: _priceCell(
-                    '水', p == null ? '—' : '¥${p.waterUnitPrice}/m³')),
+                    '水', latest == null ? '—' : '¥${latest.waterUnitPrice}/m³')),
             Expanded(
                 child: _priceCell(
-                    '电', p == null ? '—' : '¥${p.elecUnitPrice}/kWh')),
+                    '电', latest == null ? '—' : '¥${latest.elecUnitPrice}/kWh')),
           ],
         ),
-        if (p != null) ...[
+        if (latest != null && _pending == null) ...[
           const SizedBox(height: 6),
           Text(
-            '生效于 ${p.effectiveFrom.year}-${_two(p.effectiveFrom.month)}-${_two(p.effectiveFrom.day)}（调价不回溯历史账单）',
+            '生效于 ${latest.effectiveFrom.year}-${_two(latest.effectiveFrom.month)}-${_two(latest.effectiveFrom.day)}（调价不回溯历史账单）',
             style: const TextStyle(fontSize: 11, color: Color(0xFFAEAEB2)),
+          ),
+        ],
+        if (_pending != null) ...[
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(
+              color: const Color(0xFFE8F3EC),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '⏳ 新价自 ${_pending!.effectiveFrom.year}-${_two(_pending!.effectiveFrom.month)}-${_two(_pending!.effectiveFrom.day)}（下期账单）起生效',
+                  style: const TextStyle(
+                      fontSize: 12,
+                      color: Color(0xFF2B6A3A),
+                      fontWeight: FontWeight.w600),
+                ),
+                if (current != null) ...[
+                  const SizedBox(height: 3),
+                  Text(
+                    '本期账单仍按：水 ¥${current.waterUnitPrice}/m³ · 电 ¥${current.elecUnitPrice}/kWh',
+                    style: const TextStyle(
+                        fontSize: 11, color: Color(0xFF4A7A55)),
+                  ),
+                ],
+              ],
+            ),
           ),
         ],
       ],

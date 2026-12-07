@@ -60,9 +60,11 @@ class RemindPage extends ConsumerStatefulWidget {
   ConsumerState<RemindPage> createState() => _RemindPageState();
 }
 
-class _RemindPageState extends ConsumerState<RemindPage> {
+class _RemindPageState extends ConsumerState<RemindPage>
+    with WidgetsBindingObserver {
   bool _loading = true;
   bool _busy = false;
+  bool _permissionGranted = true;
 
   bool _enabled = true;
   Set<int> _beforeDays = const <int>{7, 3, 1, 0};
@@ -75,10 +77,29 @@ class _RemindPageState extends ConsumerState<RemindPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _load();
   }
 
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  /// 从系统设置返回前台时重新检测权限，引导卡自动消失/出现。
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) _checkPermission();
+  }
+
+  Future<void> _checkPermission() async {
+    final granted = await NotificationService.instance.hasPermission();
+    if (mounted) setState(() => _permissionGranted = granted);
+  }
+
   Future<void> _load() async {
+    await _checkPermission();
     final settings = ref.read(settingsRepositoryProvider);
     final enabledRaw = await settings.get(kReminderEnabled);
     final beforeRaw = await settings.get(kReminderBeforeDays);
@@ -279,6 +300,21 @@ class _RemindPageState extends ConsumerState<RemindPage> {
     );
   }
 
+  /// 引导卡：权限关闭时请求权限；iOS 被拒绝时引导去系统设置。
+  Future<void> _requestPermissionFromGuide() async {
+    final granted = await NotificationService.instance.requestPermission();
+    if (!granted) {
+      await NotificationService.instance.openSystemSettings();
+    }
+    await _checkPermission();
+    if (granted && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('通知权限已开启，提醒已重新排期')),
+      );
+      await _manualReschedule();
+    }
+  }
+
   Future<void> _manualReschedule() => _persistAndReschedule(
         (_) async {},
         success: '已重排',
@@ -296,6 +332,56 @@ class _RemindPageState extends ConsumerState<RemindPage> {
           : ListView(
               padding: const EdgeInsets.only(bottom: 28),
               children: [
+                if (_enabled && !_permissionGranted)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                    child: Card(
+                      color: const Color(0xFFFFF4E0),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Row(
+                              children: [
+                                Icon(Icons.notifications_off_outlined,
+                                    color: Color(0xFFB26A00), size: 20),
+                                SizedBox(width: 8),
+                                Text('通知权限已关闭',
+                                    style: TextStyle(
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w600,
+                                        color: Color(0xFF8A5200))),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            const Text(
+                              '交租提醒不会送达。请开启通知权限，或到系统设置 → 通知中允许 RentBook。',
+                              style: TextStyle(
+                                  fontSize: 12, color: Color(0xFF8A5200)),
+                            ),
+                            const SizedBox(height: 10),
+                            Align(
+                              alignment: Alignment.centerRight,
+                              child: FilledButton.icon(
+                                onPressed: _busy
+                                    ? null
+                                    : _requestPermissionFromGuide,
+                                icon: const Icon(Icons.notifications_active_outlined,
+                                    size: 16),
+                                label: const Text('开启通知'),
+                                style: FilledButton.styleFrom(
+                                    backgroundColor: const Color(0xFFB26A00)),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
                 _SectionCard(title: '交租提醒', children: [
                   SwitchListTile(
                     title: const Text('总开关', style: TextStyle(fontSize: 15)),
