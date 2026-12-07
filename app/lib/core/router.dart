@@ -12,6 +12,7 @@
 library;
 
 import 'package:go_router/go_router.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../ui/home/home_page.dart';
 import '../ui/bills/bills_page.dart';
@@ -26,6 +27,14 @@ import '../ui/contract/contract_detail_page.dart';
 import '../ui/contract/roommates_page.dart';
 import '../ui/import/import_page.dart';
 import '../ui/home_shell.dart';
+
+/// 全局唯一 router 实例（缓存在 Provider 中，不在 build() 里重建）。
+///
+/// 关键教训：若在 RentBookApp.build() 里直接 `final router = buildRouter()`，
+/// 任何 rebuild（主题切换、provider 状态变化）都会生成新 router 实例，
+/// 导航栈被丢弃 → 编辑合同页无返回按钮、右滑退出 App、切外观跳回首页。
+/// 用 Provider 缓存后，深链 handler 与 MaterialApp.router 共用同一实例。
+final Provider<GoRouter> appRouterProvider = Provider<GoRouter>((ref) => buildRouter());
 
 /// 全局路由配置（navigatorKey 由 MaterialApp.router 提供）
 ///

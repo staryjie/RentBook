@@ -58,7 +58,8 @@ class RentBookApp extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final router = buildRouter();
+    // 复用 Provider 缓存的 router：主题切换/任何 rebuild 不再重建导航栈。
+    final router = ref.watch(appRouterProvider);
     // 通知点击深链：'/bills/:id' → router 解析跳转
     NotificationService.onTapHandler = (payload) {
       router.go(payload);

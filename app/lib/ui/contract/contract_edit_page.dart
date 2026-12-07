@@ -202,7 +202,23 @@ class _ContractEditPageState extends ConsumerState<ContractEditPage> {
   Widget build(BuildContext context) {
     final editing = widget.contractId != null;
     return Scaffold(
-      appBar: AppBar(title: Text(editing ? '编辑合同' : '创建合同')),
+      appBar: AppBar(
+        title: Text(editing ? '编辑合同' : '创建合同'),
+        // 显式返回键：编辑页是根级路由（不在 Tab 壳内），某些入口下
+        // automaticallyImplyLeading 不生成返回箭头；右滑若无栈会直接退出 App。
+        // 有栈就 pop，无栈退回首页，保证永远有退路。
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back),
+          tooltip: '返回',
+          onPressed: () {
+            if (context.canPop()) {
+              context.pop();
+            } else {
+              context.go('/home');
+            }
+          },
+        ),
+      ),
       body: _loading
           ? const Center(child: CircularProgressIndicator(strokeWidth: 2))
           : Column(

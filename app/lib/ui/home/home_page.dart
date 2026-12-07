@@ -31,29 +31,25 @@ class HomePage extends ConsumerWidget {
       appBar: AppBar(
         title: const Text('RentBook'),
         actions: [
-          // 原型 nav 右上「＋ 录读数」：有进行中合同才显示
-          bills.maybeWhen(
-            data: (list) => list.any((b) =>
-                b.displayStatus == BillDbStatus.pending ||
-                b.displayStatus == BillDbStatus.overdue),
-            orElse: () => false,
-          )
-              ? Padding(
-                  padding: const EdgeInsets.only(right: 4),
-                  child: TextButton(
-                    onPressed: () {
-                      final list = bills.asData!.value;
-                      final bill = list.firstWhere(
-                        (b) =>
-                            b.displayStatus == BillDbStatus.pending ||
-                            b.displayStatus == BillDbStatus.overdue,
-                      );
-                      context.push('/bills/meter/${bill.bill.contractId}');
-                    },
-                    child: const Text('＋ 录读数'),
-                  ),
-                )
-              : const SizedBox.shrink(),
+          // 原型 nav 右上「＋ 录读数」：只要存在进行中合同就常驻显示。
+          // 此前仅在存在待交/逾期账单时才出现，导致「刚创建合同、还没生成
+          // 待交账单」或「账单已交」时入口消失（用户反馈），改为按合同判断。
+          contracts.when(
+            data: (list) {
+              final active = list.where((c) => c.status == ContractStatus.active);
+              if (active.isEmpty) return const SizedBox.shrink();
+              return Padding(
+                padding: const EdgeInsets.only(right: 4),
+                child: TextButton(
+                  onPressed: () =>
+                      context.push('/bills/meter/${active.first.id}'),
+                  child: const Text('＋ 录读数'),
+                ),
+              );
+            },
+            loading: () => const SizedBox.shrink(),
+            error: (_, __) => const SizedBox.shrink(),
+          ),
         ],
       ),
       body: contracts.when(
@@ -122,15 +118,25 @@ class _Card extends StatelessWidget {
   final VoidCallback? onTap;
 
   @override
-  Widget build(BuildContext context) => Container(
-        margin: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-        padding: const EdgeInsets.all(15),
-        decoration: BoxDecoration(
-          color: appPalette(context, PaletteSlot.card),
-          borderRadius: BorderRadius.circular(14),
-        ),
-        child: child,
-      );
+  Widget build(BuildContext context) {
+    final card = Container(
+      margin: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+      padding: const EdgeInsets.all(15),
+      decoration: BoxDecoration(
+        color: appPalette(context, PaletteSlot.card),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: child,
+    );
+    // 有 onTap 才包手势层：此前收了 onTap 参数却没用，导致待办卡、
+    // 补录引导卡点了没反应（用户反馈）。无 onTap 的卡片保持原样不受影响。
+    if (onTap == null) return card;
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(14),
+      child: card,
+    );
+  }
 }
 
 /// 卡片标题（原型 h3：15px 加粗 + 可选 sub 小字）
