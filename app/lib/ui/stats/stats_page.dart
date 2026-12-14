@@ -312,27 +312,34 @@ class _BarCard extends StatelessWidget {
             x: i,
             barRods: [
               BarChartRodData(
+                // 审计 #5：totalCents 含 adjustCents（减免-/补收+），分项之和可能与之不等。
+                // 按 total/分项和 等比缩放各段，保证栈段之和恒等于 toY（永不反转/超出），
+                // 真实金额与调整额见 tooltip；adjust=0 时 scale=1，视觉完全不变。
                 toY: yuan(data[i].totalCents),
                 width: 18,
                 borderRadius: const BorderRadius.vertical(top: Radius.circular(4)),
-                rodStackItems: [
-                  BarChartRodStackItem(0, yuan(data[i].rentCents), RentBookColors.primary),
-                  BarChartRodStackItem(
-                      yuan(data[i].rentCents), yuan(data[i].rentCents + data[i].waterCents), RentBookColors.water),
-                  BarChartRodStackItem(
-                      yuan(data[i].rentCents + data[i].waterCents),
-                      yuan(data[i].rentCents + data[i].waterCents + data[i].elecCents),
-                      RentBookColors.elec),
-                  BarChartRodStackItem(
-                      yuan(data[i].rentCents + data[i].waterCents + data[i].elecCents),
-                      yuan(data[i].totalCents),
-                      RentBookColors.fixed),
-                ],
+                rodStackItems: _stackItems(data[i], yuan),
               ),
             ],
           ),
       ],
     );
+  }
+
+  /// 柱状图栈段（审计 #5）： rent / 水 / 电 / 固定+调整，等比缩放至 totalCents。
+  List<BarChartRodStackItem> _stackItems(MonthlyAgg d, double Function(int) yuan) {
+    final sum = d.rentCents + d.waterCents + d.elecCents + d.fixedCents;
+    final scale = sum > 0 ? d.totalCents / sum : 1.0;
+    final r = yuan(d.rentCents) * scale;
+    final w = yuan(d.waterCents) * scale;
+    final e = yuan(d.elecCents) * scale;
+    final top = yuan(d.totalCents);
+    return [
+      BarChartRodStackItem(0, r, RentBookColors.primary),
+      BarChartRodStackItem(r, r + w, RentBookColors.water),
+      BarChartRodStackItem(r + w, r + w + e, RentBookColors.elec),
+      BarChartRodStackItem(r + w + e, top, RentBookColors.fixed),
+    ];
   }
 
   double _maxYuan(List<MonthlyAgg> data) {
@@ -635,7 +642,15 @@ class _DonutCardState extends State<_DonutCard> {
     final water = months.fold<int>(0, (s, m) => s + m.waterCents);
     final elec = months.fold<int>(0, (s, m) => s + m.elecCents);
     final fixed = months.fold<int>(0, (s, m) => s + m.fixedCents);
-    final total = rent + water + elec + fixed;
+    // 审计 #5：分母用真实 totalCents 之和（含 adjustCents），月均随之用全额；
+    // 四项可见分段按 total/分项和 等比缩放，保证占比之和恒为 100%（adjust<0 时也不反转）。
+    final total = months.fold<int>(0, (s, m) => s + m.totalCents);
+    final partsSum = rent + water + elec + fixed;
+    final scale = partsSum > 0 ? total / partsSum : 1.0;
+    final r = (rent * scale).round();
+    final w = (water * scale).round();
+    final e = (elec * scale).round();
+    final f = total - r - w - e; // 固定+调整，兜底保证四项之和 == total
     final avg = months.isEmpty ? 0 : (total / months.length).round();
     String pct(int v) => total == 0 ? '0%' : '${(v / total * 100).toStringAsFixed(1)}%';
 
@@ -666,10 +681,10 @@ class _DonutCardState extends State<_DonutCard> {
                           sectionsSpace: 2,
                           centerSpaceRadius: 54,
                           sections: [
-                            _section(rent, RentBookColors.primary),
-                            _section(water, RentBookColors.water),
-                            _section(elec, RentBookColors.elec),
-                            _section(fixed, RentBookColors.fixed),
+                            _section(r, RentBookColors.primary),
+                            _section(w, RentBookColors.water),
+                            _section(e, RentBookColors.elec),
+                            _section(f, RentBookColors.fixed),
                           ],
                         ),
                         duration: const Duration(milliseconds: 250),
@@ -698,10 +713,10 @@ class _DonutCardState extends State<_DonutCard> {
                   runSpacing: 6,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    _legend(RentBookColors.primary, '房租 ${pct(rent)}'),
-                    _legend(RentBookColors.water, '水 ${pct(water)}'),
-                    _legend(RentBookColors.elec, '电 ${pct(elec)}'),
-                    _legend(RentBookColors.fixed, '固定 ${pct(fixed)}'),
+                    _legend(RentBookColors.primary, '房租 ${pct(r)}'),
+                    _legend(RentBookColors.water, '水 ${pct(w)}'),
+                    _legend(RentBookColors.elec, '电 ${pct(e)}'),
+                    _legend(RentBookColors.fixed, '固定/调整 ${pct(f)}'),
                   ],
                 ),
               ],

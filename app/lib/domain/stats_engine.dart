@@ -1,3 +1,5 @@
+import 'billing_engine.dart' show isAbnormalUsage;
+
 /// 统计引擎的纯数据输入：账单（已按合同 join 账期取 dueDate）
 /// 本文件不依赖 drift/Flutter，便于单测与后续复用。
 class StatsBill {
@@ -63,12 +65,15 @@ class AnomalyPoint {
   final double ratio;
 }
 
-/// 异常检测（F-34）：按 (合同, 表型) 分组、日期升序，第 4 期起用前 3 期均值判断。
+/// 异常检测（F-34 三口径，审计 #3 修复）：按 (合同, 表型) 分组、日期升序，
+/// 与录入页共用同一纯函数 isAbnormalUsage（近3期均值×1.5 / 上期×1.15 / 绝对阈值）。
 /// 水/电分别检测，不做换季与天数归一化（v1 从简）。无基线（usage=null）的事件跳过。
+/// 从第 2 期起判断（有 last）；avg3 用前 1~3 期均值，绝对阈值按水 200/电 2000。
 List<AnomalyPoint> detectAnomalies(
-  List<StatsMeter> events, {
-  double factor = 1.5,
-}) {
+  List<StatsMeter> events,
+) {
+  const absoluteWater = 200.0;
+  const absoluteElec = 2000.0;
   final groups = <String, List<StatsMeter>>{};
   for (final e in events) {
     if (e.usage == null) continue;
@@ -78,20 +83,21 @@ List<AnomalyPoint> detectAnomalies(
   final result = <AnomalyPoint>[];
   for (final group in groups.values) {
     group.sort((a, b) => a.readingDate.compareTo(b.readingDate));
-    for (var i = 3; i < group.length; i++) {
-      final prev = group.sublist(i - 3, i);
-      final avg = prev.fold<double>(0, (s, e) => s + e.usage!) / 3;
+    for (var i = 1; i < group.length; i++) {
       final cur = group[i];
-      if (avg > 0 && cur.usage! > avg * factor) {
-        result.add(AnomalyPoint(
-          label: _monthLabel(cur.readingDate.year * 12 + cur.readingDate.month - 1),
-          kind: cur.kind,
-          contractId: cur.contractId,
-          usage: cur.usage!,
-          baselineAvg: avg,
-          ratio: cur.usage! / avg,
-        ));
-      }
+      final window = group.sublist(i >= 3 ? i - 3 : 0, i);
+      final avg = window.fold<double>(0, (s, e) => s + e.usage!) / window.length;
+      final last = group[i - 1].usage!;
+      final absolute = cur.kind == 'water' ? absoluteWater : absoluteElec;
+      if (!isAbnormalUsage(cur.usage, avg, last, absolute)) continue;
+      result.add(AnomalyPoint(
+        label: _monthLabel(cur.readingDate.year * 12 + cur.readingDate.month - 1),
+        kind: cur.kind,
+        contractId: cur.contractId,
+        usage: cur.usage!,
+        baselineAvg: avg,
+        ratio: avg > 0 ? cur.usage! / avg : 0,
+      ));
     }
   }
   return result;
