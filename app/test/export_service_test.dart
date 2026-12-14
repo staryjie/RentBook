@@ -1,4 +1,6 @@
 /// ExportService 单元测试 —— CSV 格式/BOM/转义 + JSON 备份恢复往返（M6）
+/// + 2026-12 数据完整性回归：空壳备份拒清库（P0）、附件打包/路径重映射、
+///   无抄表事件账单分享补水电明细行。
 library;
 
 import 'dart:convert';
@@ -21,11 +23,15 @@ void main() {
   late int contractId;
   late int periodId;
   late Directory tmp;
+  late Directory photosDir;
 
   setUp(() async {
     db = AppDatabase.forTesting(NativeDatabase.memory());
     tmp = await Directory.systemTemp.createTemp('rentbook_test');
-    svc = ExportService(db, tempDirResolver: () => tmp.path);
+    photosDir = await Directory.systemTemp.createTemp('rentbook_photos');
+    svc = ExportService(db,
+        tempDirResolver: () => tmp.path,
+        photosDirResolver: () => photosDir.path);
     billing = BillingRepository(db);
     contractId = await db.createContract(ContractsCompanion.insert(
       title: '测试公寓, 801', // 故意含逗号：验证 CSV 转义
@@ -221,6 +227,28 @@ void main() {
       expect(cleanText, contains('合同备注'));
       expect(cleanText, isNot(contains('➖ 减免')), reason: '关闭调整后不输出减免行');
     });
+
+    test('CSV 导入账单无抄表事件时仍输出水费/电费明细行（明细合计对齐）', () {
+      final text = buildMonthlyBillText((
+        contractTitle: '测试公寓',
+        periodStart: DateTime(2026, 11, 1),
+        periodEnd: DateTime(2026, 11, 30),
+        dueDate: DateTime(2026, 12, 15),
+        rentCents: 260000,
+        waterCents: 3300,
+        elecCents: 8400,
+        fixedCents: 0,
+        adjustCents: 0,
+        totalCents: 271700,
+        statusLabel: 'paid',
+        meterLines: const [], // 无抄表事件
+        splits: const [],
+        note: null,
+      ));
+      expect(text, contains('💧 水费：¥33.00'));
+      expect(text, contains('⚡ 电费：¥84.00'));
+      expect(text, contains('应付合计：¥2,717.00'));
+    });
   });
 
   group('JSON 备份/恢复', () {
@@ -306,6 +334,72 @@ void main() {
       expect(periods, isNotEmpty);
       expect(periods.first.periodStart, isA<DateTime>());
       expect(periods.first.periodStart.year, 2026);
+    });
+
+    test('restoreBackup：P0 防误清库——缺 tables / 空壳备份拒绝且不改动现有数据', () async {
+      await billing.generateBill(periodId);
+      final before = (await db.select(db.bills).get()).length;
+      expect(before, greaterThan(0));
+
+      // 空壳：只有 app+version（审核复现的清库载荷）
+      await expectLater(
+        svc.restoreBackup(jsonEncode({'app': 'RentBook', 'version': 5})),
+        throwsFormatException,
+      );
+      // tables 值非数组
+      await expectLater(
+        svc.restoreBackup(jsonEncode({
+          'app': 'RentBook', 'version': 5, 'tables': {'bills': 'oops'}
+        })),
+        throwsFormatException,
+      );
+      // 无可识别表
+      await expectLater(
+        svc.restoreBackup(jsonEncode({
+          'app': 'RentBook', 'version': 5, 'tables': {'unknown': []}
+        })),
+        throwsFormatException,
+      );
+      // 关键：拒绝后现有账单未被清空
+      expect((await db.select(db.bills).get()).length, before,
+          reason: '任何拒绝分支都不得进事务清库');
+    });
+
+    test('backup 附件打包：照片写回沙盒并重写 meter_photos.filePath', () async {
+      // 造一张"旧设备"照片（在 tmp 之外，模拟旧沙盒绝对路径）
+      final oldPhoto = File('${photosDir.path}${Platform.pathSeparator}old_meter.jpg');
+      await oldPhoto.writeAsBytes([1, 2, 3, 4, 5]);
+      final meterId = await db.into(db.meterEvents).insert(MeterEventsCompanion.insert(
+            contractId: contractId,
+            kind: MeterKind.water,
+            reading: 1086.4,
+            previousReading: 1075.6,
+            readingDate: DateTime(2026, 1, 31),
+          ));
+      final photoId = await db.into(db.meterPhotos).insert(MeterPhotosCompanion.insert(
+            meterEventId: meterId,
+            filePath: oldPhoto.path,
+            takenAt: DateTime(2026, 1, 31),
+          ));
+
+      final path = await svc.exportBackup();
+      final map = jsonDecode(File(path).readAsStringSync()) as Map<String, dynamic>;
+      final files = map['files'] as Map<String, dynamic>;
+      expect(files.containsKey(oldPhoto.path), isTrue, reason: '备份应打包照片 base64');
+
+      // 模拟换机：删掉原照片 + 用新 photosDir 恢复
+      await oldPhoto.delete();
+      await (db.delete(db.meterPhotos)).go();
+      await (db.delete(db.meterEvents)).go();
+      await svc.restoreBackup(jsonEncode(map));
+
+      final restored = await (db.select(db.meterPhotos)
+            ..where((t) => t.id.equals(photoId)))
+          .getSingleOrNull();
+      expect(restored, isNotNull);
+      expect(restored!.filePath, isNot(oldPhoto.path), reason: '路径应重映射到新沙盒');
+      expect(File(restored.filePath).existsSync(), isTrue, reason: '新路径文件应存在');
+      expect(File(restored.filePath).readAsBytesSync(), [1, 2, 3, 4, 5]);
     });
   });
 }

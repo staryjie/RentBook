@@ -1,4 +1,5 @@
 /// M7 数据层测试 —— ImportService：CSV 解析 / 表头映射 / 事务写入全链路（内存库）
+/// + 2026-12 数据完整性回归：批内同月去重、非法合同 id 拒绝、倒序 CSV 抄表链基线。
 library;
 
 import 'package:drift/drift.dart' hide isNull, isNotNull;
@@ -251,6 +252,49 @@ void main() {
       ]);
       final keys = await svc.existingMonthKeys(id);
       expect(keys, contains('2026-07'));
+    });
+
+    test('数据完整性：批内同月去重——两行同月只建一个账期+一张账单', () async {
+      final id = await seedContract();
+      final written = await svc.writeImport(id, [
+        ImportRow(month: DateTime(2026, 7), rentCents: 260000, waterCents: 1000),
+        ImportRow(month: DateTime(2026, 7), rentCents: 260000, waterCents: 2000),
+      ]);
+      expect(written, 1, reason: '同月重复只写第一条');
+      final bills =
+          await (db.select(db.bills)..where((t) => t.contractId.equals(id))).get();
+      expect(bills.length, 1);
+      final periods = await (db.select(db.billingPeriods)
+            ..where((t) => t.contractId.equals(id)))
+          .get();
+      expect(periods.length, 1);
+    });
+
+    test('数据完整性：合同 id 非法（0）直接拒绝，不产生孤儿账单', () async {
+      await expectLater(
+        svc.writeImport(0, [ImportRow(month: DateTime(2026, 7), rentCents: 260000)]),
+        throwsA(isA<ArgumentError>()),
+      );
+      expect(await db.select(db.bills).get(), isEmpty);
+    });
+
+    test('数据完整性：倒序 CSV 按月份升序写入，抄表链基线不丢', () async {
+      final id = await seedContract();
+      // 倒序提供：先 8 月后 7 月，各自带月末读数
+      await svc.writeImport(id, [
+        ImportRow(month: DateTime(2026, 8), rentCents: 260000,
+            waterMeterReading: 40, waterCents: 1100),
+        ImportRow(month: DateTime(2026, 7), rentCents: 260000,
+            waterMeterReading: 20, waterCents: 1100),
+      ]);
+      final meters = await (db.select(db.meterEvents)
+            ..where((t) => t.contractId.equals(id) & t.kind.equalsValue(MeterKind.water))
+            ..orderBy([(t) => OrderingTerm.asc(t.readingDate)]))
+          .get();
+      expect(meters.length, 2);
+      // 7 月先写：基线 0；8 月后写：基线应取 7 月读数 20（不因倒序丢成 0）
+      expect(meters[1].previousReading, 20,
+          reason: '按月份升序写入后，8 月抄表应继承 7 月读数作基线');
     });
 
     test('手动补录 writeManual 等价单行 writeImport', () async {

@@ -20,6 +20,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/money.dart';
 import '../../core/theme.dart';
+import '../../data/app_database.dart';
 import '../../data/import_service.dart';
 import '../../domain/import_models.dart';
 import '../../providers/providers.dart';
@@ -173,8 +174,11 @@ class _CsvImportPageState extends ConsumerState<CsvImportPage> {
     setState(() { _busy = true; _error = null; });
     try {
       // 单合同场景：取第一个进行中合同的单价做折算（无则用默认价）
+      // 仅进行中合同参与导入（已结束合同不参与，防孤儿/错位账单）
       final db = ref.read(appDatabaseProvider);
-      final contracts = await db.select(db.contracts).get();
+      final contracts = await (db.select(db.contracts)
+            ..where((t) => t.status.equalsValue(ContractDbStatus.active)))
+          .get();
       for (final c in contracts) {
         final ph = await (db.select(db.priceHistory)
               ..where((t) => t.contractId.equals(c.id)))
@@ -219,10 +223,17 @@ class _CsvImportPageState extends ConsumerState<CsvImportPage> {
       return;
     }
     final svc = ref.read(importServiceProvider);
-    final writable = _rows!
-        .whereType<ImportRow>()
-        .where((r) => !_preview!.duplicateMonths.contains(monthKey(r.month)))
-        .toList();
+    // 过滤三类不可写行：校验失败（checks 里 row=null）、库中已有月、批内同月第二条。
+    // 批内去重必须在这里做——writeImport 的 seenMonths 是最后防线，UI 也应只传第一条，
+    // 否则预览说「只导入第一条」而实际 written 计数与展示不一致。
+    final seen = <String>{};
+    final writable = <ImportRow>[];
+    for (final row in _rows!.whereType<ImportRow>()) {
+      final key = monthKey(row.month);
+      if (_preview!.duplicateMonths.contains(key)) continue;
+      if (!seen.add(key)) continue; // 批内同月：只保留第一条
+      writable.add(row);
+    }
     setState(() { _busy = true; });
     try {
       final written = await svc.writeImport(_contractId!, writable);
@@ -581,10 +592,16 @@ class _ManualEntryPageState extends ConsumerState<ManualEntryPage> {
       status: _status,
       note: _noteCtrl.text.trim().isEmpty ? null : _noteCtrl.text.trim(),
     );
+    if (_contractId == null) {
+      setState(() {
+        _error = '未找到进行中的合同：请先在「合同」页创建合同，再补录账单';
+      });
+      return;
+    }
     setState(() => _busy = true);
     try {
       final svc = ref.read(importServiceProvider);
-      final written = await svc.writeManual(_contractId ?? 0, row);
+      final written = await svc.writeManual(_contractId!, row);
       if (!mounted) return;
       if (written == 0) {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(

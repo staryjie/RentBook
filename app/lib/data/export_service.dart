@@ -2,15 +2,16 @@
 ///
 /// * CSV：UTF-8 + BOM 写入临时目录，share_plus 分享（Excel 中文兼容）
 /// * 月账单文本：纯文本，share_plus 分享
-/// * JSON 备份：12 表全量（读数照片等文件不打包，仅记录路径），date 存 ISO8601
-/// * 恢复：校验 app=RentBook + version<=当前 schemaVersion → 事务内清库重灌
-///   （恢复是覆盖式操作，UI 层需二次确认）
+/// * JSON 备份：13 表全量 + 附件文件 base64（照片/凭证/合同原件随备份打包），date 存 ISO8601
+/// * 恢复：校验 app=RentBook + version<=当前 schemaVersion + tables 结构完整 →
+///   事务内清库重灌；附件写回新设备沙盒并重映射路径（覆盖式，UI 层需二次确认）
 library;
 
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' hide isNull;
+import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
@@ -39,13 +40,20 @@ class ShareOptions {
 
 /// 导出/备份服务
 class ExportService {
-  ExportService(this._db, {String? Function()? tempDirResolver})
-      : _tempDirResolver = tempDirResolver;
+  ExportService(this._db, {String? Function()? tempDirResolver, String? Function()? photosDirResolver})
+      : _tempDirResolver = tempDirResolver,
+        _photosDirResolver = photosDirResolver;
 
   final AppDatabase _db;
 
   /// 测试注入：绕过 path_provider 平台通道；null 时走真实临时目录
   final String? Function()? _tempDirResolver;
+
+  /// 测试注入：附件写回目录；null 时走 Documents/photos
+  final String? Function()? _photosDirResolver;
+
+  Future<String> _photosDir() async =>
+      _photosDirResolver?.call() ?? '${(await getApplicationDocumentsDirectory()).path}/photos';
 
   // ============ CSV 导出 ============
 
@@ -272,10 +280,42 @@ class ExportService {
     await dump(_db.paymentDayHistory, 'payment_day_history');
     await dump(_db.appSettings, 'app_settings');
 
+    // 附件打包：照片/凭证/合同附件是设备上沙盒绝对路径，换机后必然失效。
+    // 将 4 类文件读成 base64 随 JSON 一起导出，恢复时写回新沙盒并重映射路径。
+    final filePaths = <String>{};
+    filePaths.addAll(tables['meter_events']!
+        .map((r) => r['photoPath'])
+        .whereType<String>()
+        .where((s) => s.isNotEmpty));
+    filePaths.addAll(tables['meter_photos']!
+        .map((r) => r['filePath'])
+        .whereType<String>()
+        .where((s) => s.isNotEmpty));
+    filePaths.addAll(tables['bills']!
+        .map((r) => r['proofPath'])
+        .whereType<String>()
+        .where((s) => s.isNotEmpty));
+    filePaths.addAll(tables['attachments']!
+        .map((r) => r['filePath'])
+        .whereType<String>()
+        .where((s) => s.isNotEmpty));
+    final files = <String, String>{};
+    for (final path in filePaths) {
+      try {
+        final file = File(path);
+        if (await file.exists()) {
+          files[path] = base64.encode(await file.readAsBytes());
+        }
+      } catch (_) {
+        // 单个附件读取失败不阻断整份备份（文件可能已被用户清理）
+      }
+    }
+
     final payload = BackupPayload(
       schemaVersion: _db.schemaVersion,
       exportedAt: DateTime.now(),
       tables: tables,
+      files: files,
     );
     final json = const JsonEncoder.withIndent('  ').convert(payload.toJson());
     final stamp = DateTime.now()
@@ -305,9 +345,54 @@ class ExportService {
       throw FormatException('备份版本 $version 高于当前支持的 ${_db.schemaVersion}');
     }
 
-    final tables = (decoded['tables'] as Map<String, dynamic>?)
-            ?.map((k, v) => MapEntry(k, (v as List).cast<Map<String, dynamic>>())) ??
-        <String, List<Map<String, dynamic>>>{};
+    // 关键防线：损坏/截断/恶意备份若只有 app+version 而无 tables，绝不能进事务清库。
+    // 校验失败一律抛 FormatException（UI 已捕获该类展示错误）。
+    final rawTables = decoded['tables'];
+    if (rawTables is! Map<String, dynamic> || rawTables.isEmpty) {
+      throw const FormatException('备份内容不完整：缺少 tables 数据表，已拒绝恢复（未改动现有数据）');
+    }
+    // 值必须是数组（list），且至少含一张已知核心表，防止空壳备份清库。
+    final knownTables = _allTableNames().toSet();
+    var hasKnown = false;
+    for (final entry in rawTables.entries) {
+      if (entry.value is! List) {
+        throw FormatException('备份表 ${entry.key} 的数据格式不正确，已拒绝恢复');
+      }
+      if (knownTables.contains(entry.key)) hasKnown = true;
+    }
+    if (!hasKnown) {
+      throw const FormatException('备份里没有任何可识别的数据表，已拒绝恢复（未改动现有数据）');
+    }
+
+    final tables = rawTables.map(
+        (k, v) => MapEntry(k, (v as List).cast<Map<String, dynamic>>()));
+
+    // 附件恢复：把备份里的 base64 文件写回当前设备沙盒，建立旧路径→新路径映射，
+    // 灌库时重写 4 类路径字段，避免换机后图片/凭证/附件全部失效。
+    final pathMap = <String, String>{};
+    final rawFiles = decoded['files'];
+    if (rawFiles is Map<String, dynamic>) {
+      final photosDir = await _photosDir();
+      final dir = Directory(photosDir);
+      if (!dir.existsSync()) await dir.create(recursive: true);
+      for (final entry in rawFiles.entries) {
+        if (entry.value is! String) continue;
+        try {
+          final bytes = base64.decode(entry.value as String);
+          // 用原名写回；不同路径同名附件用哈希前缀避免冲突
+          final name = p.basename(entry.key);
+          final unique = '${bytes.length}_${name.hashCode.abs()}_$name';
+          final target = File(p.join(photosDir, unique));
+          await target.writeAsBytes(bytes, flush: true);
+          pathMap[entry.key] = target.path;
+        } catch (_) {
+          // 单个附件写回失败不阻断数据恢复（路径字段将保留旧值，UI 有 errorBuilder 兜底）
+        }
+      }
+    }
+
+    // 需要重映射的路径字段（camelCase，与 toJson 键一致）
+    const pathFields = {'photoPath', 'filePath', 'proofPath'};
 
     await _db.transaction(() async {
       // 子表先删（外键依赖倒序）
@@ -348,6 +433,10 @@ class ExportService {
               }
               if (v is DateTime) v = v.millisecondsSinceEpoch ~/ 1000;
             }
+            // 附件路径重映射：换机后旧设备绝对路径失效，改指向刚写回的新文件。
+            if (pathFields.contains(entry.key) && v is String && pathMap.containsKey(v)) {
+              v = pathMap[v];
+            }
             data[col.name] = _coerce(v);
           }
           if (data.isEmpty) continue;
@@ -361,6 +450,14 @@ class ExportService {
       }
     });
   }
+
+  /// 已知 13 张表（备份/恢复统一口径，避免两处列表漂移）
+  List<String> _allTableNames() => const [
+        'contracts', 'price_history', 'fixed_fees', 'roommates',
+        'split_rules', 'meter_events', 'meter_photos', 'billing_periods',
+        'bills', 'bill_splits', 'attachments', 'payment_day_history',
+        'app_settings',
+      ];
 
   /// 表名 → TableInfo（恢复用）
   TableInfo? _tableByName(String name) => switch (name) {

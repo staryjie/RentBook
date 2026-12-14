@@ -5,16 +5,22 @@
 ///
 /// 写入口径（与原型 sh-import-csv / s-import-manual 一致）：
 /// * 按合同已有账期匹配月份：导入月份 ∈ [periodStart, periodEnd] 的账期
-///   直接 upsert 到该账单（保留 status 等用户数据，水电/固定项覆写）；
+///   直接写入该账单（保留 status 等用户数据，水电/固定项覆写）；
 /// * 月份落在既有账期之外（典型：导入更早的历史月份）→ 新建「历史账期」
 ///   （generated=true）+ 账单，不触碰 [ensurePeriods] 的未来推演序列；
 /// * 状态写库；payMethod 不导入（历史账通常记不清）；note 写入。
+///
+/// 数据完整性防线（2026-12 审核修复）：
+/// * [existingMonthKeys] 按账期覆盖的全部月份查重（跨月账期不漏判）；
+/// * [writeImport] 按月份升序写入、批内同月去重、合同 id 非法直接拒绝；
+/// * 抄表用量统一走 billableUsage（换表回退不产生负金额）。
 library;
 
 import 'package:drift/drift.dart';
 
 import 'app_database.dart';
 import '../domain/import_models.dart';
+import '../domain/billing_engine.dart' show billableUsage;
 
 /// CSV 解析结果
 class CsvParseResult {
@@ -209,16 +215,27 @@ class ImportService {
 
   // ============ 写入 ============
 
-  /// 该合同已有账单的月份 key 集合（预览查重用）
+  /// 该合同已有账单覆盖的月份 key 集合（预览查重用）
+  ///
+  /// 账期可能跨自然月（如 11-14 ~ 12-13），账单归属按 periodEnd/dueDate 月份，
+  /// 因此返回账期覆盖区间的所有月份 key，避免「预览说可导入、实际 written=0」。
   Future<Set<String>> existingMonthKeys(int contractId) async {
     final rows = await (_db.select(_db.bills).join([
       innerJoin(_db.billingPeriods,
           _db.billingPeriods.id.equalsExp(_db.bills.periodId)),
     ])..where(_db.bills.contractId.equals(contractId)))
         .get();
-    return rows
-        .map((r) => monthKey(r.readTable(_db.billingPeriods).periodStart))
-        .toSet();
+    final keys = <String>{};
+    for (final r in rows) {
+      final p = r.readTable(_db.billingPeriods);
+      var cur = DateTime(p.periodStart.year, p.periodStart.month);
+      final end = DateTime(p.periodEnd.year, p.periodEnd.month);
+      while (!cur.isAfter(end)) {
+        keys.add(monthKey(cur));
+        cur = DateTime(cur.year, cur.month + 1);
+      }
+    }
+    return keys;
   }
 
   /// 事务写入预览通过的行，返回实际写入条数
@@ -230,6 +247,10 @@ class ImportService {
   /// meter_events——previousReading 按读数链推导（该合同该表型 readingDate
   /// 早于本月的最近一条读数；无则 0），抄表日取当月月末（期末读数口径）。
   Future<int> writeImport(int contractId, List<ImportRow> rows) async {
+    // 防御：合同 id 非法（UI 无合同补录曾传 0）直接拒绝，避免孤儿账单污染统计。
+    if (contractId <= 0) {
+      throw ArgumentError.value(contractId, 'contractId', '写入必须指定有效合同');
+    }
     var written = 0;
     await _db.transaction(() async {
       final periods = await (_db.select(_db.billingPeriods)
@@ -237,8 +258,16 @@ class ImportService {
             ..orderBy([(t) => OrderingTerm.asc(t.periodStart)]))
           .get();
 
-      for (final row in rows) {
-        // 找覆盖该月的既有账期
+      // 按月份升序处理：抄表链推导依赖「已落库且日期更早」的事件，
+      // CSV 行序可能是倒序（新→旧），直接按行序写会让旧月丢基线、金额回填 0。
+      final ordered = [...rows]
+        ..sort((a, b) => a.month.compareTo(b.month));
+      final seenMonths = <String>{}; // 批内同月防御：同合同同批只写第一条
+
+      for (final row in ordered) {
+        final mKey = monthKey(row.month);
+        if (!seenMonths.add(mKey)) continue; // 批内重复月跳过，防重复账期+账单
+        // 找覆盖该月的既有账期（含本批刚新建的期）
         final hit = periods.where((p) =>
             !row.month.isBefore(dayStartOf(p.periodStart)) &&
             row.month.isBefore(dayStartOf(p.periodEnd).add(const Duration(days: 1)))).toList();
@@ -361,6 +390,8 @@ class ImportService {
             ..limit(1))
           .getSingleOrNull();
       final prevReading = prev?.reading ?? 0;
+      // 换表底数优先（与 billing_repository / stats 同口径）：换表后的读数从底数起算。
+      final baseline = prev?.newMeterBase ?? prevReading;
       await _db.into(_db.meterEvents).insert(MeterEventsCompanion.insert(
             contractId: contractId,
             kind: kind,
@@ -369,9 +400,12 @@ class ImportService {
             readingDate: monthEnd,
             note: const Value('历史导入'),
           ));
-      // 有基线才折算回填金额；首期无基线（prev=0）不回填（真机回归 M8）
-      if (prevReading > 0) {
-        final cents = ((reading - prevReading) * unitPriceOf(kind) * 100).round();
+      // 有基线才折算回填金额；首期无基线（prev=0 且无底数）不回填（真机回归 M8）。
+      // 用量统一走 billableUsage：读数回退（换表从 0 起算）时按本期读数本身计费，
+      // 不再裸差值产生负金额（F39/DESIGN.md 规则 7）。
+      if (prevReading > 0 || prev?.newMeterBase != null) {
+        final usage = billableUsage(reading, baseline);
+        final cents = (usage * unitPriceOf(kind) * 100).round();
         if (kind == MeterKind.water) {
           waterCents = cents;
         } else {
