@@ -160,7 +160,8 @@ jobs:
         # Runner.app 是裸 bundle，sideload 工具（AltStore/Sideloadly/爱思）要 IPA。
         # 打成标准 IPA 结构：Payload/Runner.app → zip。不签名，由工具用用户 Apple ID 重签。
         run: |
-          cd app/build/ios/iphoneos
+          # job 级 working-directory 已是 app/，这里用相对 app 的路径
+          cd build/ios/iphoneos
           rm -rf Payload RentBook-unsigned.ipa
           mkdir -p Payload
           cp -R Runner.app Payload/
