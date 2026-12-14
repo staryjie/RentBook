@@ -21,7 +21,7 @@ Thumbs.db
 build/
 generated_plugin_registrant.dart
 
-# drift 生成文件（*.g.dart）约定入库，保证 CI 无需 build_runner，勿加入忽略
+# drift 生成文件�?*.g.dart）约定入库，保证 CI 无需 build_runner，勿加入忽略
 
 # ===== iOS =====
 ios/Pods/
@@ -54,3 +54,4 @@ prototype/v-*.png
 prototype/v2-*.png
 prototype/v2-ui.xml
 prototype/newbuild-*.png
+app/coverage/

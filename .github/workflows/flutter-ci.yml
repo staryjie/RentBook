@@ -50,7 +50,8 @@ jobs:
       - name: Coverage summary
         run: |
           if [ -f coverage/lcov.info ]; then
-            awk -F: '/^LF:/{f+=$2}/^LH:/{h+=$2}END{p=f?h/f*100:0;printf "行覆盖率 %.1f%% (%d/%d 行)\n",p,h,f;printf "### 代码覆盖率\n\n行覆盖率 **%.1f%%**（%d/%d 行）\n",p,h,f >> ENVIRON["GITHUB_STEP_SUMMARY"]}' coverage/lcov.info
+            # 排除 drift 生成的 .g.dart（约 5k 行、非手写代码，计入会虚低覆盖率）
+            awk -F: '/^SF:/{skip=($0~/\.g\.dart$/)}/^LF:/{if(!skip)f+=$2}/^LH:/{if(!skip)h+=$2}END{p=f?h/f*100:0;printf "行覆盖率 %.1f%% (%d/%d 行，已排除生成文件)\n",p,h,f;printf "### 代码覆盖率\n\n行覆盖率 **%.1f%%**（%d/%d 行，排除 .g.dart 生成文件）\n",p,h,f >> ENVIRON["GITHUB_STEP_SUMMARY"]}' coverage/lcov.info
           else
             echo "::warning::coverage/lcov.info 未生成，跳过覆盖率摘要"
           fi
