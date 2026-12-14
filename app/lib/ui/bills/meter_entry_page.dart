@@ -657,7 +657,8 @@ class _MeterInputCard extends StatelessWidget {
               ),
               if (baseline != null)
                 Text(
-                  '${correcting ? '基线' : '上期'} ${_fmt(baseline!)}',
+                  // F42：无论是否修正模式，均显示「上期」——用户对照的是上一期表底数
+                  '上期 ${_fmt(baseline!)}',
                   style: const TextStyle(
                       fontSize: 12, color: Color(0xFF8E8E93)),
                 ),

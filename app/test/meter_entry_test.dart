@@ -62,6 +62,18 @@ void main() {
     }
   }
 
+  testWidgets('F42：卡片右上角标签固定显示「上期 XXX」，不再出现「基线 XXX」', (tester) async {
+    final id = await seed();
+    await tester.pumpWidget(host(id));
+    await settle(tester);
+
+    // seed 中水表上次读数 1080 → 标签应为「上期 1080」
+    expect(find.text('上期 1080'), findsOneWidget,
+        reason: '上期读数标签统一用「上期」，方便对照避免填小');
+    expect(find.text('基线 1080'), findsNothing,
+        reason: 'F42：不再显示「基线」字样');
+  });
+
   testWidgets('读数低于基线：不弹强制换表/估读框，预览按从 0 起算显示 1050 m³', (tester) async {
     final id = await seed();
     await tester.pumpWidget(host(id));
