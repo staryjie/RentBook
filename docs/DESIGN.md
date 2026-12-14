@@ -1,6 +1,6 @@
 # 房租记录与分析 App（RentBook）· 开发文档
 
-> 版本：v1.1 · 2026-12-07
+> 版本：v1.2 · 2026-12-14
 > 配套文档：《功能清单》docs/FEATURES.md（验收依据）· 原型 prototype/rent_app_prototype.html
 > 开发语言约定：对话、文档、代码注释一律中文
 
@@ -128,7 +128,7 @@ app_settings KV 设置（通知开关/时间/提前天数组合等）
 4. **状态机**：`upcoming`（预生成占位）→ 录读数 → `pending`；交租日次日 0 点未交 → `overdue`；标记支付 → `paid`（记录实付/方式/时间）。逾期每日提醒在标记 paid 时全部取消。
 5. **补录修正**：对已生成账单的期间补录/修改读数 → 重算该账单（update 而非 insert），不跨月重复计费。读数录错走同一路径（改读数→自动重算）；**不提供「手工修正金额」的调整类型**——手动调整仅限减免（减少应付）/补收（增加应付）两类（adjustment_amount 带方向），保证金额永远与读数一致、可追溯。
 6. **读数回退与换表（F39）**：读数允许低于上期（如 28→8），按用户输入原值记录，**不强制改数、不弹换表/估读**；本期用量由统一纯函数 `billableUsage(reading, baseline) = reading >= baseline ? reading - baseline : reading`（`domain/billing_engine.dart`）计算——回退时视为表从 0 重新起算，按读数本身计费，避免负用量/负账单。所有计算点（账单 `billing_repository::_billableUsage`、统计 `stats_repository::_usageOf`、导出 `export_service`、账单详情、首页异常检测、录入页预览/确认）均复用该函数。**换表为可选独立流程**（合同详情/录入页底部入口）：登记旧表止数与新表底数（`newMeterBase`），有底数时基线取底数，仍按同一函数计算（底数 0 时 12.6−0=12.6）。`is_estimate` 字段保留兼容历史导入，UI 不再提供估读入口。
-7. **异常检测**：本期用量 > 近 3 期均值 × 1.5 → 录入页实时提示 + 统计页图表 ！标记（P1）。
+7. **异常检测（F43 三口径）**：命中任一即提示（只提示不拦截录入）——①近 3 期均值 ×1.5（有历史时）②上期用量 ×1.15 ③绝对阈值兜底（水 200 m³ / 电 2000 kWh）；收敛为纯函数 `domain/billing_engine.dart::isAbnormalUsage(usage, avg3, last, absolute)`，录入页实时提示与统计页图表 ❗ 标记共用同一口径。不做换季与天数归一化（v1 从简）。
 8. **分摊**：合同 `rent_mode=solo`（整租）时跳过分摊计算，账单全额计入个人支出；`shared` 时水/电各自独立按 mode 计算；`ratio` 模式校验合计 = 100%；`fixed` 模式校验合计 ≤ 当期该项费用，余量默认归属用户本人；结果快照进 `bill_splits`。分摊只影响「我的应付」，不改账单总额。**室友名单初始为空，由用户手动添加**；无室友时不产生分摊明细。
 9. **支付凭证**：标记已交时可附加转账/打款截图（可选），存 `payment_proofs`（本机 Documents/proofs/ + iCloud 备份）；账单详情可预览/补传/更换；仅存档备查，不做 OCR 识别。
 10. **通知排程**：每账单最多 5 条（提前 1/3/7 天 + 当天 + 逾期每日上限 30 天，iOS pending 64 条上限内）。深链 payload = `/bills/:id`。
@@ -196,6 +196,8 @@ app_settings KV 设置（通知开关/时间/提前天数组合等）
 - **通知权限**：首次进入提醒设置页时 `requestPermissions(alert/badge/sound)`；拒绝后展示引导文案 + 跳系统设置按钮。
 - **iCloud 备份**：数据库文件路径纳入 iCloud 容器（Documents）；启动时检测 iCloud 可用性，失败静默降级并只提示一次；手动「立即备份」入口做显式 copy。恢复 = 用备份文件覆盖前先做本地安全备份。
 - **读数照片水印**：image_picker 拍摄后用 image 包在底部绘制半透明黑条水印（拍摄时间 yyyy-MM-dd HH:mm + 读数值；位置水印默认关、设置可开）。实现于 core/（PhotoWatermarkService），可单测；照片存应用沙盒 Documents/photos/，随 iCloud 备份。方案对比：camera 插件实时叠加（效果好但集成重，二期评估）vs image 包后处理（简单可靠，一期采用）。
+- **水印可读性（F43）**：字号按原图宽度自适应（≥1200px 用 `img.arial48`、≥600px 用 arial24、否则 arial14），黑条高度随字号取 max(72, …) 保证缩略图可见；`buildReadingLine` 把 `m³` 转 `m3` 规避 `image` 包内置 ASCII 字库缺字（³ 为上标）；录入页预览叠加「时间 + 读数」两行文字；账单详情缩略图 `BoxFit.contain` 防裁掉底部水印条。
+- **版本号注入（F44）**：`core/build_info.dart` 读 `String.fromEnvironment('COMMIT_HASH'/'APP_VERSION')`；`app/build_release.ps1` 取 `git rev-parse --short HEAD`（工作区脏时附 `-dirty`）+ 解析 pubspec version，构建时 `--dart-define` 注入，「我的-通用-版本」显示 `RentBook 1.0.0+1 · 424b51c`。**注意 PowerShell 坑**：`if (git diff --quiet)` 判断的是空 stdout（falsy）而非退出码，会永远标脏；改用 `git status --porcelain` 的输出是否为空判断。commit 哈希不能写 Android versionCode / iOS CFBundleVersion（只允许整数），故走 dart-define 而非 pubspec。
 - **CSV**：UTF-8 with BOM；列 = 账期/起止/交租日/房租/水量/水费/电量/电费/固定项/调整/合计/状态/支付方式/实付/备注。
 - **脱敏**：日志框架统一走 `Logger`，禁止打印地址/姓名/金额明文（金额可打、姓名地址必须截断）。
 - **测试**（遵循全局约定）：domain 层单测覆盖账期/计费/折算/分摊/状态机（目标 ≥90%）；service 层 mock 外部依赖；Widget 测试覆盖录入表单校验与账单列表渲染。
@@ -342,3 +344,16 @@ app_settings KV 设置（通知开关/时间/提前天数组合等）
 - **验证**：`keytool -printcert -jarfile app-release.apk` 显示签名者 `CN=RentBook...`（非 `CN=Android Debug`），正式签名生效；release 包 29.0 MB。
 - **⚠️ 签名切换的副作用**：Android 不允许不同签名的包覆盖安装（`INSTALL_FAILED_UPDATE_INCOMPATIBLE`），只能先 `adb uninstall` 再装——**卸载会清空应用数据**。本次卸载前尝试 `adb backup` 备份，但该 release 包非 debuggable 导致 `run-as` 失效、backup 需设备手动确认且未完成，设备上的演示数据（合同 M9Fill + 4 张账单）因此清空。教训：**换签名前必须先用可用手段导出数据**（debug 包可在卸载前 `run-as cat` 拉取数据库；正式包需走 App 内导出/备份功能）。
 - **通知权限**：正式包首次启动弹系统通知授权框，属用户隐私决策，不代为点击。
+
+## 20. F39/F43/F44 修复闭环（2026-12-14）
+
+用户对「28→8 读数为何不能录」「水印看不见」「通知/换表/改价是否修复」等反馈，经复核发现多数核心修复早在 `633238c`（2026-12-07）已合入，用户测的是修复前旧包；本轮把残留问题与版本辨识一起收口。
+
+- **F39 读数回退口径统一**：新增纯函数 `domain/billing_engine.dart::billableUsage(reading, baseline) = reading >= baseline ? reading - baseline : reading`；读数低于上期（如 28→8）按本期读数本身计费（从 0 起算），不再 `throw ArgumentError`、不再强制弹换表/估读。账单 `billing_repository::_billableUsage`、统计 `stats_repository::_usageOf`、导出、账单详情、首页、录入页全部复用同一函数；换表降为可选独立流程。测试：`billing_engine_test`（回退/常规/换表底数 0）、`billing_repository_test`（28→8 入库不抛错）、`meter_entry_test`（回退预览显示用量而非 null）。
+- **F43 残留修复**：
+  - 水印：`photo_watermark_service.dart` 字号按图宽自适应、`m³→m3`、黑条 ≥72px；录入预览叠加时间+读数两行；`bill_detail_page` 缩略图 `cover→contain`。`photo_watermark_service_test` 用「底部区域白色笔画像素 >50」断言钉住可读性（非仅「可解码」）。
+  - 异常检测：判定收敛到 `isAbnormalUsage` 三口径纯函数（见规则 7）；此前 40000 kWh 必命中，旧版单判据在缺历史时不提示。测试 `billing_engine_test` 4 例。
+  - 换表返回键：录入页入口 `context.go`（清栈）改 `context.push`（保栈），返回回录读数页；`navigation_fix_test` 加 widget 级点击返回验证。`context` 守卫 `canPop` 防重复弹。
+  - 改价待生效：复核确认 `633238c` 已加 `_priceRevision` + 「当前价/下期价」双显示，本轮无需改动。
+- **F44 版本号带哈希**：见 §4「版本号注入」。实现→单测→APK 内 `libapp.so` 字符串校验（确认 dart-define 真进包）→真机「我的-通用-版本」截图确认 `RentBook 1.0.0+1 · 424b51c`。过程中修复构建脚本 `-dirty` 误判（PowerShell 空 stdout falsy 坑）。
+- **验证**：全量 `flutter --no-version-check test --no-pub` → **232 项全通过**；`flutter --no-version-check analyze --no-pub` → 0 issue；release 包装机 3aae1473，`build_release.ps1` 一键打包+装机。提交链 `4aac418`(F39) → `a940f83`(F43) → `424b51c`(F44)，均已合回 develop 并推送。
