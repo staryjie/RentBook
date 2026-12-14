@@ -1,6 +1,7 @@
 /// 通知批回归测试（2026-12）：
 /// ① 精准撤销 id 区间规则（cancelForBill 与引擎共用 reminderIdsForBill）
 /// ② 公共重排 helper 的 granted 分支：有权限排期 / 无权限只清空不排期
+/// ③ settings 注入：总开关关闭不排期 / currentConfig 读取自定义档位与时刻
 library;
 
 import 'package:drift/drift.dart' hide isNull, isNotNull;
@@ -9,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:rentbook/data/app_database.dart';
 import 'package:rentbook/data/billing_repository.dart';
 import 'package:rentbook/data/reminder_repository.dart';
+import 'package:rentbook/data/settings_repository.dart';
 import 'package:rentbook/domain/reminder_engine.dart';
 
 void main() {
@@ -115,6 +117,29 @@ void main() {
       expect(sink.cancelCalls, 1);
       expect(sink.scheduleCalls, 0, reason: '无权限不能排期');
       expect(count, 0);
+    });
+
+    test('总开关关闭：kReminderEnabled=false 时 buildPlan 返回空', () async {
+      await seedContract();
+      // 控制组：未注入 settings 时应有排期，证明空列表确由总开关造成
+      expect(await reminder.buildPlan(), isNotEmpty);
+      final settings = SettingsRepository(db);
+      await settings.setBool(kReminderEnabled, false);
+      final configuredReminder = ReminderRepository(db, settings: settings);
+      expect(await configuredReminder.buildPlan(), isEmpty,
+          reason: '总开关关闭时即使有未来账单也不排期');
+    });
+
+    test('注入 settings 后 currentConfig 读取自定义档位/时刻/逾期策略', () async {
+      final settings = SettingsRepository(db);
+      await settings.setIntSet(kReminderBeforeDays, {3, 0});
+      await settings.set(kReminderHour, '18');
+      await settings.setBool(kReminderOverdueDaily, true);
+      final configuredReminder = ReminderRepository(db, settings: settings);
+      final config = await configuredReminder.currentConfig();
+      expect(config.beforeDays, {3, 0});
+      expect(config.hour, 18);
+      expect(config.overdueDaily, isTrue);
     });
   });
 }

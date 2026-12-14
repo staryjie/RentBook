@@ -1,3 +1,4 @@
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rentbook/data/app_database.dart';
@@ -92,5 +93,58 @@ void main() {
 
     final all = await repo.loadMeters(months: 0);
     expect(all.length, 2);
+  });
+
+  test('F39 换表底数 newMeterBase=0 仍算用量（统计批审计 #1）', () async {
+    // 审计 #1：原统计口径 newMeterBase ?? previousReading 会把 0 当“无值”，
+    // 退回 previousReading（这里若写 1075.6 会得负用量）。底数 0 必须算 12.6−0。
+    final c = await seedContract('换表合同');
+    await db.into(db.meterEvents).insert(MeterEventsCompanion.insert(
+          contractId: c,
+          kind: MeterKind.water,
+          reading: 12.6,
+          previousReading: 1075.6,
+          newMeterBase: const Value(0.0),
+          readingDate: DateTime(2026, 12, 1),
+        ));
+
+    final rows = await repo.loadMeters(months: 0, contractId: c);
+    expect(rows.length, 1);
+    expect(rows.single.usage, isNotNull);
+    expect(rows.single.usage, closeTo(12.6, 0.001));
+  });
+
+  test('M8 无底数且 previousReading=0 → usage=null（首装无基线，不虚增）', () async {
+    final c = await seedContract('首装合同');
+    await db.into(db.meterEvents).insert(MeterEventsCompanion.insert(
+          contractId: c,
+          kind: MeterKind.water,
+          reading: 12.6,
+          previousReading: 0,
+          readingDate: DateTime(2026, 12, 1),
+        ));
+
+    final rows = await repo.loadMeters(months: 0, contractId: c);
+    expect(rows.length, 1);
+    expect(rows.single.usage, isNull); // 不把首装读数当用量
+  });
+
+  test('F39 有底数且读数回退：按 billableUsage 从 0 起算，不为负', () async {
+    // billableUsage(80, 100) = 80（回退按本期读数本身），
+    // 不能是 -20，也不能是 100−80=20。
+    final c = await seedContract('回退合同');
+    await db.into(db.meterEvents).insert(MeterEventsCompanion.insert(
+          contractId: c,
+          kind: MeterKind.electricity,
+          reading: 80,
+          previousReading: 100,
+          newMeterBase: const Value(100.0),
+          readingDate: DateTime(2026, 12, 1),
+        ));
+
+    final rows = await repo.loadMeters(months: 0, contractId: c);
+    expect(rows.length, 1);
+    expect(rows.single.usage, closeTo(80, 0.001));
+    expect(rows.single.usage, greaterThanOrEqualTo(0));
   });
 }

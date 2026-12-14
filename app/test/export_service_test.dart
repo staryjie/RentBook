@@ -6,7 +6,7 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:drift/drift.dart' show Value;
+import 'package:drift/drift.dart' show Value, driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -363,6 +363,96 @@ void main() {
       // 关键：拒绝后现有账单未被清空
       expect((await db.select(db.bills).get()).length, before,
           reason: '任何拒绝分支都不得进事务清库');
+    });
+
+    test('restoreBackup：恢复后 foreign_keys 保持开启（P2 外键修复守护）', () async {
+      // 走一次真实备份→恢复，覆盖清库重灌全路径
+      await billing.generateBill(periodId);
+      final path = await svc.exportBackup();
+      await svc.restoreBackup(File(path).readAsStringSync());
+
+      // PRAGMA foreign_keys 是「连接级」开关：必须在 restoreBackup 实际用的这条连接上读，
+      // 才能抓到「恢复期间临时关外键、结束忘重开」；另开内存库只会因 beforeOpen 恒为 ON。
+      final rows = await db.customSelect('PRAGMA foreign_keys').get();
+      expect(rows.single.read<int>('foreign_keys'), 1,
+          reason: '恢复完成后外键约束必须仍开启，否则后续写入会产生 contractId=0 之类孤儿行');
+
+      // 同时在独立的新 AppDatabase 连接上验证 beforeOpen 每次连接都显式开启外键
+      // 两个库各用独立 NativeDatabase.memory()，无共享 executor 竞态；仅构造瞬间
+      // 关掉 drift 的「多实例」告警，避免污染测试输出。
+      final prevWarn = driftRuntimeOptions.dontWarnAboutMultipleDatabases;
+      driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+      final fresh = AppDatabase.forTesting(NativeDatabase.memory());
+      driftRuntimeOptions.dontWarnAboutMultipleDatabases = prevWarn;
+      try {
+        final freshRows = await fresh.customSelect('PRAGMA foreign_keys').get();
+        expect(freshRows.single.read<int>('foreign_keys'), 1,
+            reason: '新连接打开时应由 MigrationStrategy.beforeOpen 开启外键');
+      } finally {
+        await fresh.close();
+      }
+    });
+
+    test('restoreBackup：显式 id 重灌后同步 sqlite_sequence 高水位（新行不复用旧 id）', () async {
+      await billing.generateBill(periodId);
+      final path = await svc.exportBackup();
+      final map = jsonDecode(File(path).readAsStringSync()) as Map<String, dynamic>;
+      final bills =
+          (map['tables'] as Map<String, dynamic>)['bills'] as List<dynamic>;
+      expect(bills, isNotEmpty);
+      // 模拟旧设备备份：账单 id 已用到 100
+      (bills.first as Map<String, dynamic>)['id'] = 100;
+
+      await svc.restoreBackup(jsonEncode(map));
+
+      expect((await db.select(db.bills).getSingle()).id, 100,
+          reason: '备份中的显式 id 应原样恢复');
+      // 恢复已清掉 sqlite_sequence 并按显式 id 重建高水位：新账单必须从 101 起，
+      // 否则会复用已占用的 id 触发主键冲突（守护 P2 自增序列同步修复）。
+      final newId = await db.into(db.bills).insert(BillsCompanion.insert(
+            contractId: contractId,
+            periodId: periodId,
+            rentCents: 1000,
+            totalCents: 1000,
+            status: BillDbStatus.pending,
+          ));
+      expect(newId, greaterThanOrEqualTo(101),
+          reason: '只灌表数据未同步 sqlite_sequence 时，新行会复用已用过的 id');
+    });
+
+    test('restoreBackup：备份中为空的表重置自增高水位（真正守护 sqlite_sequence 清理）', () async {
+      // 显式 id 重灌本身就会把 seq 抬到该 id，所以「>=101」用例即使删掉
+      // DELETE FROM sqlite_sequence 也会通过。真正会因缺该行而回归的是下面场景：
+      // 本机曾有 id=100 的抄表记录随后删除——表为空但 sqlite_sequence 仍停在 100。
+      final staleId = await db.into(db.meterEvents).insert(
+            MeterEventsCompanion.insert(
+              id: const Value(100),
+              contractId: contractId,
+              kind: MeterKind.water,
+              reading: 1086.4,
+              previousReading: 1075.6,
+              readingDate: DateTime(2026, 1, 31),
+            ),
+          );
+      expect(staleId, 100);
+      await (db.delete(db.meterEvents)).go();
+
+      // 这份备份里 meter_events 为空；恢复时必须把旧高水位清掉
+      final path = await svc.exportBackup();
+      await svc.restoreBackup(File(path).readAsStringSync());
+      expect(await db.select(db.meterEvents).get(), isEmpty);
+
+      final newId = await db.into(db.meterEvents).insert(
+            MeterEventsCompanion.insert(
+              contractId: contractId,
+              kind: MeterKind.water,
+              reading: 1086.4,
+              previousReading: 1075.6,
+              readingDate: DateTime(2026, 2, 28),
+            ),
+          );
+      expect(newId, 1,
+          reason: '备份中无该表数据时恢复应重置自增高水位，否则新行从旧 101 跳号');
     });
 
     test('backup 附件打包：照片写回沙盒并重写 meter_photos.filePath', () async {
