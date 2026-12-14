@@ -11,6 +11,7 @@ import '../../core/notification_service.dart';
 import '../../core/palette.dart';
 import '../../core/theme.dart';
 import '../../data/settings_repository.dart';
+import '../../data/reminder_repository.dart';
 import '../../providers/providers.dart';
 
 /// 提前档位顺序（0 表示交租日当天，引擎按 0=当天处理）
@@ -31,25 +32,18 @@ Future<int?> _reschedule(WidgetRef ref) async {
   final enabled = await settings.get(kReminderEnabled) != 'false';
   final service = NotificationService.instance;
 
+  bool granted = false;
   if (enabled) {
-    final granted = await service.init();
+    granted = await service.init();
     if (!granted) return null;
-
-    // 与 me_page 原有 _reschedule 保持一致：先补齐未来账期，再生成计划。
-    final db = ref.read(appDatabaseProvider);
-    final contracts = await db.watchContracts().first;
-    final billing = ref.read(billingRepositoryProvider);
-    for (final contract in contracts) {
-      final id = contract.id;
-      if (id == null) continue;
-      await billing.ensurePeriods(id);
-    }
   }
 
-  final plan = await ref.read(reminderRepositoryProvider).buildPlan();
-  await service.cancelAll();
-  if (enabled) await service.scheduleAll(plan);
-  return enabled ? plan.length : 0;
+  return rescheduleReminders(
+    db: ref.read(appDatabaseProvider),
+    billing: ref.read(billingRepositoryProvider),
+    reminder: ref.read(reminderRepositoryProvider),
+    granted: enabled && granted,
+  );
 }
 
 /// 独立提醒设置页（const 构造，供 /remind 路由使用）

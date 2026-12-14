@@ -66,6 +66,13 @@ class UpcomingBill {
 DateTime _atHour(DateTime day, int hour) =>
     DateTime(day.year, day.month, day.day, hour, 0, 0);
 
+/// 单张账单占用的通知 id 区间（billId*10 + 0..9）。
+///
+/// cancelForBill 与引擎排期共用此函数，保证「标记已交后精准撤销」覆盖全部可能 id，
+/// 且不会误伤相邻账单（billId+1 从 *10+0 起，与上一张的 +9 不重叠）。
+List<int> reminderIdsForBill(int billId) =>
+    List<int>.generate(10, (i) => billId * 10 + i);
+
 bool _sameDay(DateTime a, DateTime b) =>
     a.year == b.year && a.month == b.month && a.day == b.day;
 
@@ -140,6 +147,12 @@ List<ReminderPlanItem> reminderPlanForBill({
     if (_sameDay(s, now) && now.hour >= config.hour) return false;
     return true;
   }).toList();
+}
+
+/// 通知排期的最小契约（便于测试注入假实现，验证 cancel/schedule 调用）。
+abstract class ReminderNotificationSink {
+  Future<void> cancelAll();
+  Future<void> scheduleAll(List<ReminderPlanItem> plan);
 }
 
 /// 为一批未支付账单生成提醒计划（适配 iOS 64 条 pending 上限）。

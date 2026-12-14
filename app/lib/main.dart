@@ -12,7 +12,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'core/notification_service.dart';
 import 'core/router.dart';
 import 'core/theme.dart';
-import 'data/billing_repository.dart';
 import 'data/reminder_repository.dart';
 import 'providers/providers.dart';
 
@@ -33,20 +32,23 @@ void main() {
 Future<void> _bootstrapReminders(ProviderContainer container) async {
   try {
     final granted = await NotificationService.instance.init();
-    if (!granted) return;
-    final db = container.read(appDatabaseProvider);
-    final billing = BillingRepository(db);
-    final reminder = ReminderRepository(db);
-    // 确保未来账期已生成（预生成窗口 35 天），再按未支付账单重排通知
-    final contracts = await db.watchContracts().first;
-    for (final c in contracts) {
-      final id = c.id;
-      if (id == null) continue;
-      await billing.ensurePeriods(id);
+
+    // 冷启动深链：点通知打开 App 时，onDidReceiveNotificationResponse 不会触发，
+    // 必须显式查 launch details 再 go 到目标账单（否则只到首页）。
+    final launchPayload = await NotificationService.instance.consumeLaunchPayload();
+    if (launchPayload != null && launchPayload.startsWith('/bills/')) {
+      container.read(appRouterProvider).go(launchPayload);
     }
-    final plan = await reminder.buildPlan();
-    await NotificationService.instance.cancelAll();
-    await NotificationService.instance.scheduleAll(plan);
+
+    // 复用注入了 SettingsRepository 的 provider（而非 new 一个裸 ReminderRepository），
+    // 否则总开关/通知时间/提前档位在冷启动时全部被忽略，按默认排满。
+    final reminder = container.read(reminderRepositoryProvider);
+    await rescheduleReminders(
+      db: container.read(appDatabaseProvider),
+      billing: container.read(billingRepositoryProvider),
+      reminder: reminder,
+      granted: granted,
+    );
   } catch (_) {
     // 通知失败不影响主流程（离线可用原则）
   }

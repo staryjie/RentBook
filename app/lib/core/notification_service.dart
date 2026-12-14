@@ -3,14 +3,15 @@ import 'package:flutter/services.dart';
 import 'package:timezone/data/latest_all.dart' as tz;
 import 'package:timezone/timezone.dart' as tz;
 
-import '../domain/reminder_engine.dart';
+import '../domain/reminder_engine.dart'
+    show ReminderPlanItem, ReminderNotificationSink, reminderIdsForBill;
 
 /// 通知服务：把提醒引擎的计划落到系统通知。
 ///
 /// - iOS：UNUserNotificationCenter，pending 上限 64 条（引擎侧已限量）
 /// - Android 12+：inexactAllowWhileIdle，避免申请 SCHEDULE_EXACT_ALARM 特殊权限
 /// - 触发时刻统一本地 09:00（tz.local）
-class NotificationService {
+class NotificationService implements ReminderNotificationSink {
   NotificationService._();
 
   static final NotificationService instance = NotificationService._();
@@ -23,22 +24,27 @@ class NotificationService {
 
   bool _inited = false;
 
-  /// 初始化（App 启动时调用一次）；返回是否已获得通知权限。
+  /// 初始化插件（App 启动时调用一次）；插件只需初始化一次，但权限每次都重新查询。
+  ///
+  /// 关键修正：早期版本把「权限结果」缓存在 [_inited] 里——一旦首次拒绝，
+  /// 后续任何 init() 都直接 return true，造成「开开关报成功却不显示」的假成功。
+  /// 现在 [_inited] 只表示插件已 initialize，权限始终走 [requestPermission] 实时取。
   Future<bool> init() async {
-    if (_inited) return true;
-    tz.initializeTimeZones();
-    // iOS/Android 通用初始化；深链由 onDidReceiveNotificationResponse 回调处理
-    const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
-    const iosInit = DarwinInitializationSettings(
-      requestAlertPermission: true,
-      requestBadgePermission: true,
-      requestSoundPermission: true,
-    );
-    await _plugin.initialize(
-      const InitializationSettings(android: androidInit, iOS: iosInit),
-      onDidReceiveNotificationResponse: _onTap,
-    );
-    _inited = true;
+    if (!_inited) {
+      tz.initializeTimeZones();
+      // iOS/Android 通用初始化；深链由 onDidReceiveNotificationResponse 回调处理
+      const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
+      const iosInit = DarwinInitializationSettings(
+        requestAlertPermission: true,
+        requestBadgePermission: true,
+        requestSoundPermission: true,
+      );
+      await _plugin.initialize(
+        const InitializationSettings(android: androidInit, iOS: iosInit),
+        onDidReceiveNotificationResponse: _onTap,
+      );
+      _inited = true;
+    }
     return await requestPermission();
   }
 
@@ -88,6 +94,19 @@ class NotificationService {
 
   static void Function(String payload)? _onTapHandler;
 
+  /// 冷启动时读取「用户点击通知打开 App」的深链 payload。
+  ///
+  /// flutter_local_notifications 在冷启动时不走 onDidReceiveNotificationResponse，
+  /// 必须显式查 getNotificationAppLaunchDetails；否则点通知只能冷启动到首页。
+  /// 需在 init() 之后调用（插件已初始化才能查询）。
+  Future<String?> consumeLaunchPayload() async {
+    final details = await _plugin.getNotificationAppLaunchDetails();
+    if (details?.didNotificationLaunchApp != true) return null;
+    final payload = details?.notificationResponse?.payload;
+    if (payload == null || payload.isEmpty) return null;
+    return payload;
+  }
+
   /// 注册通知点击回调（深链跳转）
   static set onTapHandler(void Function(String payload)? handler) => _onTapHandler = handler;
 
@@ -99,7 +118,18 @@ class NotificationService {
   }
 
   /// 清空本 App 全部 pending 通知（重排前的标准动作）
+  @override
   Future<void> cancelAll() => _plugin.cancelAll();
+
+  /// 精准取消某张账单的全部 pending 通知（id = billId*10 + 0..9，见 reminder_engine）。
+  ///
+  /// 标记已交后立即调用，阻止已排的逾期/提前通知继续送达；
+  /// 比 cancelAll+全量重排更轻量，且不影响其他账单的提醒。
+  Future<void> cancelForBill(int billId) async {
+    for (final id in reminderIdsForBill(billId)) {
+      await _plugin.cancel(id);
+    }
+  }
 
   /// 立即展示一条测试通知（验证权限与展示链路）
   Future<void> showTestNotification() async {
@@ -123,6 +153,7 @@ class NotificationService {
   }
 
   /// 按提醒计划逐条排入系统通知
+  @override
   Future<void> scheduleAll(List<ReminderPlanItem> plan, {String? amountBody}) async {
     const details = NotificationDetails(
       android: AndroidNotificationDetails(
