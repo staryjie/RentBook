@@ -14,8 +14,11 @@ param(
 $ErrorActionPreference = 'Stop'
 
 # 1. git short hash (append -dirty if working tree has uncommitted changes)
+# NOTE: check exit code, not stdout - `if (git diff --quiet)` in PowerShell
+# evaluates empty stdout as false and would ALWAYS mark the build dirty.
 $hash = (git rev-parse --short HEAD).Trim()
-if (git diff --quiet 2>$null) {
+$status = (git status --porcelain 2>$null | Out-String).Trim()
+if ([string]::IsNullOrEmpty($status)) {
     $dirty = ''
 } else {
     $dirty = '-dirty'
