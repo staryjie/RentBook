@@ -1,0 +1,48 @@
+name: Flutter CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+jobs:
+  analyze-and-test:
+    name: Analyze & Test
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.24.5'
+          channel: stable
+          cache: true
+          cache-key: flutter-3.24.5-pub
+
+      - name: Show versions
+        run: flutter --version && dart --version
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Verify drift generated files
+        run: |
+          # .g.dart 已约定入库（见根 .gitignore），CI 不跑 build_runner。
+          # 这里只确认生成文件存在，缺失时提前失败并给出明确提示。
+          test -f lib/data/app_database.g.dart || {
+            echo "::error::lib/data/app_database.g.dart 缺失——请在本地运行 dart run build_runner build 后提交生成文件"
+            exit 1
+          }
+
+      - name: Analyze
+        run: flutter analyze
+
+      - name: Test
+        run: flutter test
