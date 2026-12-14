@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:rentbook/data/app_database.dart';
 import 'package:rentbook/data/billing_repository.dart';
 import 'package:rentbook/data/import_service.dart';
+import 'package:rentbook/domain/billing_engine.dart' show billableUsage;
 import 'package:rentbook/domain/import_models.dart';
 
 void main() {
@@ -264,6 +265,88 @@ void main() {
       ]);
       final keys = await svc.existingMonthKeys(id);
       expect(keys, contains('2026-07'));
+    });
+
+    test('数据完整性：跨月账期的起始月也进入 existingMonthKeys（防跨月重复导入）', () async {
+      final id = await seedContract();
+      // 模拟跨月账期（12-15 ~ 01-14，归属 12 月），与导入的 12 月行应判重。
+      final periodId = await db.into(db.billingPeriods).insert(
+            BillingPeriodsCompanion.insert(
+              contractId: id,
+              periodStart: DateTime(2026, 12, 15),
+              periodEnd: DateTime(2027, 1, 14, 23, 59, 59),
+              dueDate: DateTime(2027, 1, 14),
+              generated: const Value(true),
+            ),
+          );
+      await db.into(db.bills).insert(BillsCompanion.insert(
+            contractId: id,
+            periodId: periodId,
+            rentCents: 260000,
+            totalCents: 260000,
+            status: BillDbStatus.paid,
+          ));
+
+      final keys = await svc.existingMonthKeys(id);
+      expect(keys, contains('2026-12'),
+          reason: '跨月账期 periodStart=12-15 的账单应占住 12 月 key');
+      expect(keys, contains('2027-01'), reason: '账期覆盖 1 月也应占住');
+
+      // 预览阶段应把 12 月导入行判为重复（而不是放行后写入返回 0）。
+      final preview = previewImport(
+        rows: [ImportRow(month: DateTime(2026, 12), rentCents: 260000)],
+        existingMonthKeys: keys,
+      );
+      expect(preview.writable, 0);
+      expect(preview.duplicates, 1);
+    });
+
+    test('数据完整性：CSV 电表读数回退（100→80）按 billableUsage 计费，不产生负金额', () async {
+      final id = await seedContract();
+      // 上一期电表读数 100（无换表底数）；本期通过 CSV 导入读数 80。
+      await db.into(db.meterEvents).insert(MeterEventsCompanion.insert(
+            contractId: id,
+            kind: MeterKind.electricity,
+            reading: 100,
+            previousReading: 0,
+            readingDate: DateTime(2026, 6, 30),
+          ));
+
+      const csv = '月份,房租,电表读数\n2026-07,2600,80\n';
+      final parsed = svc.parseCsv(csv);
+      final cols = ImportService.mapHeaders(parsed.headers);
+      final row = svc.rowFromCsvRow(
+        cols: cols,
+        cells: parsed.rows.single,
+        sourceLine: parsed.sourceLines.single,
+        waterPrice: 5.5,
+        elecPrice: 1.2,
+      );
+      expect(row, isNotNull);
+      expect(row!.elecMeterReading, 80);
+      // rowFromCsvRow 没有读数基线，金额由 writeImport 阶段回填。
+      expect(row.elecCents, isNull);
+
+      expect(await svc.writeImport(id, [row]), 1);
+
+      final bill =
+          await (db.select(db.bills)..where((t) => t.contractId.equals(id)))
+              .getSingle();
+      expect(bill.totalCents, greaterThanOrEqualTo(0),
+          reason: '读数回退不得产生负金额');
+      // billableUsage(80, 100) = 80（视为换表从 0 起算），80 kWh × 1.2 元 = 9600 分。
+      expect(bill.elecCents, 9600);
+      expect(bill.totalCents, 260000 + 9600);
+
+      final elecEvent = await (db.select(db.meterEvents)
+            ..where((t) => t.contractId.equals(id) &
+                t.kind.equalsValue(MeterKind.electricity) &
+                t.readingDate.equals(DateTime(2026, 7, 31))))
+          .getSingle();
+      expect(elecEvent.reading, 80);
+      expect(elecEvent.previousReading, 100);
+      expect(billableUsage(elecEvent.reading, elecEvent.previousReading), 80,
+          reason: '账单口径用量应为 80 而非负数');
     });
 
     test('数据完整性：批内同月去重——两行同月只建一个账期+一张账单', () async {
