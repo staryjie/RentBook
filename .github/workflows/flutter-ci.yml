@@ -156,10 +156,23 @@ jobs:
             --dart-define=COMMIT_HASH=${{ steps.info.outputs.hash }} \
             --dart-define=APP_VERSION=${{ steps.info.outputs.version }}
 
-      - name: Upload Runner.app
+      - name: Pack unsigned IPA (for sideload)
+        # Runner.app 是裸 bundle，sideload 工具（AltStore/Sideloadly/爱思）要 IPA。
+        # 打成标准 IPA 结构：Payload/Runner.app → zip。不签名，由工具用用户 Apple ID 重签。
+        run: |
+          cd app/build/ios/iphoneos
+          rm -rf Payload RentBook-unsigned.ipa
+          mkdir -p Payload
+          cp -R Runner.app Payload/
+          zip -qry RentBook-unsigned.ipa Payload
+          ls -lh RentBook-unsigned.ipa
+          # 展示 bundle id，便于用户 sideload 时确认（冲突可在工具里改）
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' Payload/Runner.app/Info.plist || true
+
+      - name: Upload unsigned IPA
         uses: actions/upload-artifact@v7
         with:
-          name: rentbook-ios-app
-          path: app/build/ios/iphoneos/Runner.app
+          name: rentbook-ios-unsigned-ipa
+          path: app/build/ios/iphoneos/RentBook-unsigned.ipa
           if-no-files-found: error
           retention-days: 30
