@@ -117,7 +117,9 @@ jobs:
 
   build-ios:
     name: Build iOS (no codesign)
-    runs-on: macos-14
+    # macos-14 在本仓库不支持（CI 报 macos-14-arm64-us-default not supported），
+    # 用 x64 的 macos-13，Xcode 15 满足 Flutter 3.24.5 + iOS 12 部署目标。
+    runs-on: macos-13
     defaults:
       run:
         working-directory: app

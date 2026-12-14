@@ -7,10 +7,12 @@ plugins {
 
 android {
     namespace = "com.staryjie.rentbook"
-    // 正式签名凭据放在仓库外（D:/keys/rentbook/key.properties），避免密钥随代码入库。
-    // 文件缺失时回退 debug 签名，保证其他机器/CI 仍能直接构建。
-    def keystorePropsFile = file('D:/keys/rentbook/key.properties')
-    def hasReleaseKeystore = keystorePropsFile.exists()
+    // 正式签名凭据放在仓库外（Windows 本机 D:/keys/rentbook/key.properties），避免密钥随代码入库。
+    // file() 在非 Windows 上会把 'D:/...' 当 URL 直接抛异常，故先按 OS 短路；
+    // 非 Windows（CI）无正式 keystore，回退 debug 签名仅用于构建验证。
+    def isWindows = org.gradle.internal.os.OperatingSystem.current().isWindows()
+    def keystorePropsFile = isWindows ? file('D:/keys/rentbook/key.properties') : null
+    def hasReleaseKeystore = keystorePropsFile != null && keystorePropsFile.exists()
     def keystoreProps = new Properties()
     if (hasReleaseKeystore) {
         keystorePropsFile.withInputStream { keystoreProps.load(it) }
