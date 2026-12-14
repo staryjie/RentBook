@@ -101,9 +101,19 @@ String buildMonthlyBillText(MonthlyBillData d) {
   buf.writeln('📄 ${_ymd(d.periodStart)} ~ ${_ymd(d.periodEnd)} 月账单 · ${d.contractTitle}');
   buf.writeln('━━━━━━━━━━━━━━━━');
   buf.writeln('🏠 基本房租：${formatCents(d.rentCents)}');
+  // 水电明细优先用抄表行（带用量×单价）；CSV 导入等无抄表事件的账单，
+  // 水/电金额仍计入合计，必须在文本里补一行，否则「明细对不上合计」。
+  final hasWaterLine = d.meterLines.any((m) => m.label.contains('水'));
+  final hasElecLine = d.meterLines.any((m) => m.label.contains('电'));
   for (final m in d.meterLines) {
     buf.writeln(
         '${m.label}：${formatCents(m.cents)}（${m.usage.toStringAsFixed(1)}${m.unit} × ${m.unitPrice.toStringAsFixed(2)}元）');
+  }
+  if (!hasWaterLine && d.waterCents != 0) {
+    buf.writeln('💧 水费：${formatCents(d.waterCents)}');
+  }
+  if (!hasElecLine && d.elecCents != 0) {
+    buf.writeln('⚡ 电费：${formatCents(d.elecCents)}');
   }
   if (d.fixedCents > 0) buf.writeln('🧾 固定费用：${formatCents(d.fixedCents)}');
   if (d.adjustCents != 0) {
@@ -129,7 +139,12 @@ String buildMonthlyBillText(MonthlyBillData d) {
 
 /// JSON 备份的结构化数据（version/schemaVersion 供恢复校验）
 class BackupPayload {
-  BackupPayload({required this.schemaVersion, required this.exportedAt, required this.tables});
+  BackupPayload({
+    required this.schemaVersion,
+    required this.exportedAt,
+    required this.tables,
+    this.files = const {},
+  });
 
   /// 备份格式版本（恢复时校验兼容性）
   final int schemaVersion;
@@ -140,10 +155,15 @@ class BackupPayload {
   /// 表名 → 行数组（每行为 列名→原生值）
   final Map<String, List<Map<String, Object?>>> tables;
 
+  /// 附件文件（原设备绝对路径 → base64 内容）；换机恢复时写回沙盒并重映射路径。
+  /// 旧版备份无此字段，恢复时按空处理（历史行为：仅数据、无照片）。
+  final Map<String, String> files;
+
   Map<String, Object?> toJson() => {
         'app': 'RentBook',
         'version': schemaVersion,
         'exportedAt': exportedAt.toIso8601String(),
         'tables': tables,
+        'files': files,
       };
 }
