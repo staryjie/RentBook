@@ -63,12 +63,17 @@ class StatsRepository {
     ];
   }
 
-  /// 用量推导；无基线（previousReading=0 且无换表底数）返回 null
-  /// F39：读数回退时按 billableUsage 从 0 起算（如 28→8 记 8 m³），不返回负值
+  /// 用量推导（统一口径 F39）：
+  /// * 有显式换表底数 newMeterBase（含 0）→ 一定算用量：billableUsage(reading, 底数)
+  ///   底数 0 时 12.6−0=12.6，与账单 billing_repository 完全一致（审计 #1 修复）
+  /// * 无底数且 previousReading==0 → 首装无基线，返回 null（M8 真机回归：不虚增）
+  /// * 其余 → billableUsage(reading, previousReading)，读数回退按从 0 起算
   double? _usageOf(MeterEvent row) {
-    final prev = row.newMeterBase ?? row.previousReading;
-    if (prev == 0) return null; // 首期无基线：无法算用量（真机回归 M8）
-    return billableUsage(row.reading, prev);
+    if (row.newMeterBase != null) {
+      return billableUsage(row.reading, row.newMeterBase!);
+    }
+    if (row.previousReading == 0) return null; // 首装无基线：无法算用量
+    return billableUsage(row.reading, row.previousReading);
   }
 
   /// 该合同在抄表日生效的单价（effectiveFrom <= readingDate 最近一条）

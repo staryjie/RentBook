@@ -649,11 +649,20 @@ class BillingRepository {
         .get();
     final usages = <double>[];
     for (final r in rows) {
-      // 口径与 stats_repository._usageOf 一致：换表用底数，否则用上期读数；
-      // 基线为 0 视为首装无基线，不参与均值。
-      final base = r.newMeterBase ?? r.previousReading;
-      if (base <= 0) continue;
-      final usage = r.reading - base;
+      // 统一口径（审计 #2 修复）：
+      // * 有显式换表底数（含 0）→ billableUsage(reading, 底数)，底数 0 时按读数本身算
+      // * 无底数且 previousReading<=0 → 首装无基线，跳过
+      // * 读数回退（如 140→8）→ billableUsage 从 0 起算记 8，不再被原始减法丢弃
+      final double? base;
+      if (r.newMeterBase != null) {
+        base = r.newMeterBase;
+      } else if (r.previousReading > 0) {
+        base = r.previousReading;
+      } else {
+        base = null;
+      }
+      if (base == null) continue;
+      final usage = billableUsage(r.reading, base);
       if (usage > 0) usages.add(usage);
     }
     if (usages.isEmpty) return null;
@@ -677,9 +686,18 @@ class BillingRepository {
         .get();
     if (rows.isEmpty) return null;
     final r = rows.first;
-    final base = r.newMeterBase ?? r.previousReading;
-    if (base <= 0) return null;
-    final usage = r.reading - base;
+    // 与 recentUsageAverage 同口径（审计 #2 修复）：显式底数（含 0）算用量，
+    // 无底数且上期<=0 视为无有效历史；读数回退用 billableUsage 从 0 起算。
+    final double? base;
+    if (r.newMeterBase != null) {
+      base = r.newMeterBase;
+    } else if (r.previousReading > 0) {
+      base = r.previousReading;
+    } else {
+      base = null;
+    }
+    if (base == null) return null;
+    final usage = billableUsage(r.reading, base);
     return usage > 0 ? usage : null;
   }
 

@@ -137,17 +137,14 @@ void main() {
   });
 
   group('detectAnomalies（F-34 异常用量检测）', () {
-    test('第 4 期用量 > 前 3 期均值 ×1.5 时标记', () {
+    test('第 2 期即检测：用量 > 前 1 期均值 ×1.5 时标记（原从第 4 期起，审计 #3 修复）', () {
       final r = detectAnomalies([
         _meter(DateTime(2026, 1, 15), kind: 'water', prev: 100, cur: 110, price: 5.5),
-        _meter(DateTime(2026, 2, 15), kind: 'water', prev: 110, cur: 120, price: 5.5),
-        _meter(DateTime(2026, 3, 15), kind: 'water', prev: 120, cur: 130, price: 5.5),
-        _meter(DateTime(2026, 4, 15), kind: 'water', prev: 130, cur: 170, price: 5.5),
+        _meter(DateTime(2026, 2, 15), kind: 'water', prev: 110, cur: 150, price: 5.5),
       ]);
-      // 前 3 期用量 10/10/10 均值 10，本期 40 > 15 → 标记
+      // 上期用量 10，本期 40 > 10×1.5 → 标记
       expect(r.length, 1);
-      expect(r.first.label, '2026-04');
-      expect(r.first.kind, 'water');
+      expect(r.first.label, '2026-02');
       expect(r.first.usage, closeTo(40, 0.01));
       expect(r.first.baselineAvg, closeTo(10, 0.01));
       expect(r.first.ratio, closeTo(4, 0.01));
@@ -170,11 +167,35 @@ void main() {
       expect(r.first.label, '2026-04');
     });
 
-    test('不足 4 期或无基线事件不标记', () {
+    test('不足 2 期或无基线事件不标记', () {
       expect(detectAnomalies([
         _meter(DateTime(2026, 1, 15), kind: 'water', prev: 0, cur: 100, price: 5.5),
         _meter(DateTime(2026, 2, 15), kind: 'water', prev: 100, cur: 140, price: 5.5),
       ]), isEmpty);
+    });
+
+    test('绝对阈值兜底：电用量 2100 kWh > 2000 即使未超均值 1.5 倍也标记（F-34 原需求）', () {
+      final r = detectAnomalies([
+        _meter(DateTime(2026, 1, 15), kind: 'electricity', prev: 100, cur: 3100, price: 1.2),
+        _meter(DateTime(2026, 2, 15), kind: 'electricity', prev: 3100, cur: 6200, price: 1.2),
+      ]);
+      // 两期用量均 3000，均值 3000，6.2k 未超 1.5×，但绝对阈值 2000 兜底 → 标记
+      expect(r.length, 1);
+      expect(r.first.kind, 'electricity');
+      expect(r.first.usage, closeTo(3100, 0.01));
+    });
+
+    test('上期 ×1.15 口径：电用量 1300 > 上期 1000×1.15 且未超均值 1.5 倍也标记', () {
+      final r = detectAnomalies([
+        _meter(DateTime(2026, 1, 15), kind: 'electricity', prev: 10000, cur: 11000, price: 1.2),
+        _meter(DateTime(2026, 2, 15), kind: 'electricity', prev: 11000, cur: 12000, price: 1.2),
+        _meter(DateTime(2026, 3, 15), kind: 'electricity', prev: 12000, cur: 13300, price: 1.2),
+      ]);
+      // 前两期用量 1000/1000 均值 1000，本期 1300 ≤ 1500（未超 1.5×），
+      // 但 1300 > 上期 1000×1.15=1150 → 标记
+      expect(r.length, 1);
+      expect(r.first.label, '2026-03');
+      expect(r.first.ratio, closeTo(1.3, 0.01));
     });
   });
 
