@@ -4,10 +4,10 @@
 /// → UI 确认 → [writeImport]（事务内按月映射账期写入）。
 ///
 /// 写入口径（与原型 sh-import-csv / s-import-manual 一致）：
-/// * 按合同已有账期匹配月份：导入月份 ∈ [periodStart, periodEnd] 的账期
-///   直接写入该账单（保留 status 等用户数据，水电/固定项覆写）；
 /// * 月份落在既有账期之外（典型：导入更早的历史月份）→ 新建「历史账期」
 ///   （generated=true）+ 账单，不触碰 [ensurePeriods] 的未来推演序列；
+/// * 已出账月份一律跳过（预览阶段已标红过滤，写入时防御性再查），不覆盖
+///   既有账单的水电/固定项——历史账单是用户已确认的账，导入不擅自改写；
 /// * 状态写库；payMethod 不导入（历史账通常记不清）；note 写入。
 ///
 /// 数据完整性防线（2026-12 审核修复）：
@@ -21,6 +21,7 @@ import 'package:drift/drift.dart';
 import 'app_database.dart';
 import '../domain/import_models.dart';
 import '../domain/billing_engine.dart' show billableUsage;
+import '../domain/split_engine.dart' show SplitRuleInput, allocateSplit;
 
 /// CSV 解析结果
 class CsvParseResult {
@@ -28,6 +29,7 @@ class CsvParseResult {
     required this.headers,
     required this.rows,
     required this.encoding,
+    this.sourceLines = const [],
   });
 
   /// 表头（已 trim）
@@ -38,6 +40,10 @@ class CsvParseResult {
 
   /// 实际解码用到的编码说明（GBK 支持度有限时提示用户转存 UTF-8）
   final String encoding;
+
+  /// 每个数据行在原 CSV 里的物理行号（1-based，表头算第 1 行）。
+  /// 空行会被过滤、引号内换行不产生新行，直接用 index+2 会报错误行号。
+  final List<int> sourceLines;
 }
 
 /// 导入服务（持有 AppDatabase）
@@ -57,39 +63,47 @@ class ImportService {
     // 去 BOM
     var text = raw.startsWith('\uFEFF') ? raw.substring(1) : raw;
 
-    final table = _splitCsv(text);
+    final split = _splitCsvWithLines(text);
+    final table = split.$1;
+    final tableLineNumbers = split.$2;
     if (table.isEmpty) {
       return CsvParseResult(headers: [], rows: [], encoding: enc);
     }
     final headers = table.first.map((h) => h.trim()).toList();
-    final rows = table.skip(1).where((r) => r.any((c) => c.trim().isNotEmpty)).map((r) {
-      final aligned = List<String>.generate(headers.length, (i) =>
-          i < r.length ? r[i].trim() : '');
-      return aligned;
-    }).toList();
-    return CsvParseResult(headers: headers, rows: rows, encoding: enc);
+    final rows = <List<String>>[];
+    final sourceLines = <int>[];
+    for (var i = 1; i < table.length; i++) {
+      final r = table[i];
+      if (!r.any((c) => c.trim().isNotEmpty)) continue; // 跳过空行，但保留原行号
+      rows.add(List<String>.generate(headers.length, (k) =>
+          k < r.length ? r[k].trim() : ''));
+      sourceLines.add(tableLineNumbers[i]); // 物理行号（含引号内换行偏移）
+    }
+    return CsvParseResult(
+        headers: headers, rows: rows, encoding: enc, sourceLines: sourceLines);
   }
 
   /// RFC4180 简易分词：引号内逗号/换行不切分，"" 转义为 "
-  List<List<String>> _splitCsv(String text) {
+  /// 同时返回每条逻辑记录的物理起始行号（表头=1）。
+  (List<List<String>>, List<int>) _splitCsvWithLines(String text) {
     final table = <List<String>>[];
+    final lineNums = <int>[];
     final row = <String>[];
     final field = StringBuffer();
     var inQuotes = false;
     var i = 0;
+    var line = 1;
     void endField() {
       row.add(field.toString());
       field.clear();
     }
-
-    void endRow() {
+    void endRow(int startLine) {
       endField();
-      // 注意：row 是闭包共享的可变 list，必须拷贝入表后再清空，
-      // 否则 table 里所有行都是同一个引用、clear 后全部变空行。
       table.add(List.of(row));
+      lineNums.add(startLine);
       row.clear();
     }
-
+    var rowStart = 1;
     while (i < text.length) {
       final c = text[i];
       if (inQuotes) {
@@ -102,25 +116,30 @@ class ImportService {
           }
         } else {
           field.write(c);
+          if (c == '\n') line++; // 引号内换行：计入物理行号但不结束记录
         }
       } else if (c == '"') {
         inQuotes = true;
       } else if (c == ',') {
         endField();
       } else if (c == '\r') {
-        // \r\n → 行结束；孤立 \r 也按行结束
         if (i + 1 < text.length && text[i + 1] == '\n') i++;
-        endRow();
+        endRow(rowStart);
+        line++;
+        rowStart = line;
       } else if (c == '\n') {
-        endRow();
+        endRow(rowStart);
+        line++;
+        rowStart = line;
       } else {
         field.write(c);
       }
       i++;
     }
-    if (field.isNotEmpty || row.isNotEmpty) endRow();
-    return table;
+    if (field.isNotEmpty || row.isNotEmpty) endRow(rowStart);
+    return (table, lineNums);
   }
+
 
   // ============ 列映射（表头 → 语义列） ============
 
@@ -290,7 +309,7 @@ class ImportService {
           final totalFill = row.totalCents +
               (wFill - (row.waterCents ?? 0)) +
               (eFill - (row.elecCents ?? 0));
-          await _db.into(_db.bills).insert(BillsCompanion.insert(
+          final billId = await _db.into(_db.bills).insert(BillsCompanion.insert(
                 contractId: contractId,
                 periodId: period.id,
                 rentCents: row.rentCents,
@@ -304,6 +323,8 @@ class ImportService {
           await (_db.update(_db.billingPeriods)
                 ..where((t) => t.id.equals(period.id)))
               .write(const BillingPeriodsCompanion(generated: Value(true)));
+          // P2：合租合同的历史账单也要有 splits 快照，否则分摊明细/导出为空
+          await _rebuildSplitsForBill(contractId, billId, wFill, eFill);
           // F-19b：_writeMeterEvents 已在第 257 行调用（含金额回填），
           // 原第 278 行重复调用会让同月同表型读数事件写两条，已删除。
           written++;
@@ -329,7 +350,7 @@ class ImportService {
         final totalFill = row.totalCents +
             (wFill - (row.waterCents ?? 0)) +
             (eFill - (row.elecCents ?? 0));
-        await _db.into(_db.bills).insert(BillsCompanion.insert(
+        final billId = await _db.into(_db.bills).insert(BillsCompanion.insert(
               contractId: contractId,
               periodId: periodId,
               rentCents: row.rentCents,
@@ -340,10 +361,48 @@ class ImportService {
               status: _statusOf(row),
               note: Value(row.note),
             ));
+        await _rebuildSplitsForBill(contractId, billId, wFill, eFill);
         written++;
       }
     });
     return written;
+  }
+
+  /// P2：按合同当前分摊规则重建导入账单的 splits 快照（整租/无规则则清空）。
+  /// 与 BillingRepository._rebuildSplits 同口径，避免历史账单分摊明细为空。
+  Future<void> _rebuildSplitsForBill(
+      int contractId, int billId, int waterCents, int elecCents) async {
+    await (_db.delete(_db.billSplits)..where((t) => t.billId.equals(billId))).go();
+    final contract = await _db.getContract(contractId);
+    if (contract == null || contract.rentMode == RentMode.whole) return;
+    final rules = await (_db.select(_db.splitRules)
+          ..where((t) => t.contractId.equals(contractId)))
+        .get();
+    if (rules.isEmpty) return;
+    for (final kind in SplitKind.values) {
+      final kindRules = rules.where((r) => r.kind == kind).toList();
+      if (kindRules.isEmpty) continue;
+      final total = kind == SplitKind.water ? waterCents : elecCents;
+      final allocations = allocateSplit(
+        totalCents: total,
+        rules: kindRules
+            .map((r) => SplitRuleInput(
+                  roommateId: r.roommateId,
+                  mode: r.mode,
+                  ratio: r.ratio,
+                  fixedCents: r.fixedCents,
+                ))
+            .toList(),
+      );
+      for (final a in allocations) {
+        await _db.into(_db.billSplits).insert(BillSplitsCompanion.insert(
+              billId: billId,
+              roommateId: a.roommateId,
+              kind: kind,
+              amountCents: a.amountCents,
+            ));
+      }
+    }
   }
 
   /// 写入一行导入数据附带的抄表事件（M8），返回该行「有基线的用量金额」（分）

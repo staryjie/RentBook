@@ -74,6 +74,18 @@ void main() {
       expect(r.rows.length, 2);
       expect(r.rows[0], ['2026-07', '2600', '']);
     });
+
+    test('P2：sourceLines 保留物理行号（空行/引号内换行不错位）', () {
+      const csv = '月份,房租,备注\n'
+          '2026-07,2600,正常\n'
+          '\n'
+          '"2026-08",2600,"跨\n行备注"\n'
+          '2026-09,2600,末行';
+      final r = svc.parseCsv(csv);
+      expect(r.rows.length, 3);
+      // 表头=1，第2行数据=2；第3行空行跳过；第4-5行引号内换行仍算一行=4；末行=6
+      expect(r.sourceLines, [2, 4, 6]);
+    });
   });
 
   group('mapHeaders 表头自动映射', () {

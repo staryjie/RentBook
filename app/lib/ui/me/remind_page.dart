@@ -489,7 +489,7 @@ class _RemindPageState extends ConsumerState<RemindPage>
                 Padding(
                   padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
                   child: Text(
-                    'iOS 限制：每账单最多 5 条通知；系统 pending 上限 64 条内规划',
+                    'iOS 限制：每账单最多 10 条通知；系统 pending 上限 64 条内规划',
                     style: TextStyle(
                       fontSize: 12,
                       color: appPalette(context, PaletteSlot.textSecondary),

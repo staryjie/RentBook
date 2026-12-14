@@ -405,6 +405,9 @@ class ExportService {
         final t = _tableByName(name);
         if (t != null) await t.deleteAll();
       }
+      // 清库后重置自增序列：否则备份中为空的表仍保留旧 seq，换机恢复后
+      // 新记录 id 从旧高位继续跳号；显式 id 重灌时 SQLite 会自动重建正确 seq。
+      await _db.customStatement('DELETE FROM sqlite_sequence');
       // 父表先灌（保持 id 主键）
       for (final name in [
         'contracts', 'price_history', 'fixed_fees', 'roommates',

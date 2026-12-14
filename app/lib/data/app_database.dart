@@ -296,6 +296,12 @@ class AppDatabase extends _$AppDatabase {
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
+        // SQLite 默认关闭外键约束（PRAGMA foreign_keys=OFF），表定义里的
+        // REFERENCES 形同虚设。每次连接打开时显式开启，让 13 张表的父子关系
+        // 真正生效，杜绝 contractId=0 之类的孤儿行再次写入。
+        beforeOpen: (details) async {
+          await customStatement('PRAGMA foreign_keys = ON');
+        },
         onUpgrade: (m, from, to) async {
           // v1 → v2：押金状态/退还金额/备注（M5 押金管理）
           if (from < 2) {

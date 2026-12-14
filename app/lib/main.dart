@@ -2,7 +2,7 @@
 ///
 /// 入口：Riverpod Scope + go_router + 品牌主题（DESIGN.md §8 方案A清爽账本蓝）。
 /// 通知初始化（flutter_local_notifications + timezone）在 M4 接入：
-/// - 启动即请求权限并按「未来 3 期 × 5 条」重排提醒
+/// - 启动即请求权限并按「每账单最多 10 条、全局 60 条上限」重排提醒
 /// - 通知点击 payload = '/bills/:id'，深链账单详情
 library;
 

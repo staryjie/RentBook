@@ -151,7 +151,7 @@ class _MePageState extends ConsumerState<MePage> {
                         color: appPalette(sheetCtx, PaletteSlot.textSecondary))),
                 const SizedBox(height: 8),
                 // 当前 CSV builder 为固定列，暂无列开关：如实说明，不做假开关
-                Text('CSV 固定包含：账期/分项金额/用量/单价/状态；分摊明细二期支持',
+                Text('CSV 固定包含：账期/分项金额/状态/支付方式；用量与单价见账单详情，分摊明细二期支持',
                     style: TextStyle(
                         fontSize: 12,
                         color: appPalette(sheetCtx, PaletteSlot.textSecondary))),
@@ -179,13 +179,17 @@ class _MePageState extends ConsumerState<MePage> {
   /// 全量 JSON 备份并拉起分享（保存到文件/iCloud 均可）
   Future<void> _exportBackup() async {
     final messenger = ScaffoldMessenger.of(context);
-    final path = await ref.read(exportServiceProvider).exportBackup();
-    if (!mounted) return;
+    // exportBackup 本身在 try 外时，写临时文件失败会直接抛未捕获异常（界面无反馈）。
     try {
+      final path = await ref.read(exportServiceProvider).exportBackup();
+      if (!mounted) return;
       await ref.read(exportServiceProvider).shareFile(path, subject: 'RentBook 备份');
       messenger.showSnackBar(SnackBar(content: Text('备份已生成：$path')));
     } on IOException catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text('备份失败：$e')));
+      if (mounted) messenger.showSnackBar(SnackBar(content: Text('备份失败：$e')));
+    } catch (e) {
+      // 分享插件还可能抛 PlatformException 等非 IO 异常，统一兜底避免静默失败
+      if (mounted) messenger.showSnackBar(SnackBar(content: Text('备份失败：$e')));
     }
   }
 
@@ -221,6 +225,9 @@ class _MePageState extends ConsumerState<MePage> {
       messenger.showSnackBar(SnackBar(content: Text('恢复失败：${e.message}')));
     } on IOException catch (e) {
       messenger.showSnackBar(SnackBar(content: Text('恢复失败：$e')));
+    } catch (e) {
+      // 事务约束冲突、类型转换等非 IO/格式异常也要给用户反馈，不能静默
+      if (mounted) messenger.showSnackBar(SnackBar(content: Text('恢复失败：$e')));
     }
   }
 
