@@ -166,17 +166,25 @@ class NotificationService implements ReminderNotificationSink {
       iOS: DarwinNotificationDetails(),
     );
     for (final item in plan) {
-      final tzTime = tz.TZDateTime.from(item.scheduled, tz.local);
-      await _plugin.zonedSchedule(
-        item.id,
-        item.title,
-        item.body,
-        tzTime,
-        details,
-        payload: item.payload,
-        // Android 12+ 允许非精确触发（免 SCHEDULE_EXACT_ALARM 权限）
-        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
-      );
+      // 单条排期失败不能拖垮整批：flutter_local_notifications 在传入时刻
+      // 已 <= 当前时刻时会抛 ArgumentError（临界秒：plan 生成后到 scheduleAll
+      // 之间过了几百毫秒），若不加容错，后面的通知就全部排不上。
+      try {
+        final tzTime = tz.TZDateTime.from(item.scheduled, tz.local);
+        await _plugin.zonedSchedule(
+          item.id,
+          item.title,
+          item.body,
+          tzTime,
+          details,
+          payload: item.payload,
+          // Android 12+ 允许非精确触发（免 SCHEDULE_EXACT_ALARM 权限）
+          androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+        );
+      } catch (_) {
+        // 跳过这一条，继续排后面的通知（离线可用 / 不让一条坏数据毁掉全部提醒）
+        continue;
+      }
     }
   }
 }

@@ -209,8 +209,7 @@ class _BarCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final data = monthlyAggregate(bills,
-        months: window == 0 ? 120 : window, today: DateTime.now());
+    final data = monthlyAggregate(bills, months: window, today: DateTime.now());
     final windowLabel =
         window == 0 ? '全部' : '近 $window 期';
     return _SectionCard(
@@ -637,7 +636,7 @@ class _DonutCardState extends State<_DonutCard> {
   @override
   Widget build(BuildContext context) {
     final months = monthlyAggregate(widget.bills,
-        months: _window == 0 ? 120 : _window, today: DateTime.now());
+        months: _window, today: DateTime.now());
     final rent = months.fold<int>(0, (s, m) => s + m.rentCents);
     final water = months.fold<int>(0, (s, m) => s + m.waterCents);
     final elec = months.fold<int>(0, (s, m) => s + m.elecCents);

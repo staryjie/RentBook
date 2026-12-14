@@ -168,17 +168,20 @@ List<StatsBill> billsOfMonth(List<StatsBill> bills, String label) => bills
     .toList();
 
 /// 按月聚合账单（dueDate 所在自然月；同月多账单合并；窗口外排除）
-/// [months] 窗口大小，[today] 用于计算窗口起点。
+/// [months] 窗口大小，[today] 用于计算窗口起点；<=0 = 全部历史（不设下界）。
+/// 未来月份（dueDate > today 所在月）一律排除——导入 2099 等未来账期不能计入
+/// 当前「近 N 期合计/月均/柱状图」（P2 审计 #7）。
 List<MonthlyAgg> monthlyAggregate(
   List<StatsBill> bills, {
   required int months,
   required DateTime today,
 }) {
-  final startKey = today.year * 12 + today.month - 1 - months + 1;
+  final thisMonthKey = today.year * 12 + today.month - 1; // 0-based 月 key
+  final startKey = months <= 0 ? -1 : thisMonthKey - months + 1;
   final map = <int, List<int>>{}; // key → [rent, water, elec, fixed, total]
   for (final b in bills) {
     final key = b.dueDate.year * 12 + b.dueDate.month - 1; // 0-based 月 key
-    if (key < startKey) continue;
+    if (key < startKey || key > thisMonthKey) continue;
     final acc = map.putIfAbsent(key, () => [0, 0, 0, 0, 0]);
     acc[0] += b.rentCents;
     acc[1] += b.waterCents;

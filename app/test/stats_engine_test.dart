@@ -71,6 +71,23 @@ void main() {
       expect(r.length, 1);
       expect(r.first.label, '2026-07');
     });
+
+    test('P2：months<=0 为全部历史，不受 120 期硬编码截断', () {
+      final r = monthlyAggregate([
+        _bill(1, DateTime(2014, 1, 10), rent: 100000),
+        _bill(2, DateTime(2026, 12, 1), rent: 200000),
+      ], months: 0, today: DateTime(2026, 12, 6));
+      expect(r.map((e) => e.label).toList(), ['2014-01', '2026-12']);
+    });
+
+    test('P2：未来月份账单（2099）不计入当前统计', () {
+      final r = monthlyAggregate([
+        _bill(1, DateTime(2026, 11, 10), rent: 100000),
+        _bill(2, DateTime(2099, 1, 10), rent: 999900),
+      ], months: 0, today: DateTime(2026, 12, 6));
+      expect(r.length, 1);
+      expect(r.first.label, '2026-11');
+    });
   });
 
   group('statsSummary（统计卡）', () {

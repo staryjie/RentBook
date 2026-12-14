@@ -22,6 +22,11 @@ class StatsRepository {
       final windowStart = DateTime(now.year, now.month + 1 - months);
       query.where(_db.billingPeriods.dueDate.isBiggerOrEqualValue(windowStart));
     }
+    // P2 #7：未来月份账单（如误导入 2099-01）不得计入当前统计。
+    // 每月 1 日零点为当月上界，DueDate 以本地时区 DateTime 存储。
+    final now = DateTime.now();
+    final currentMonthEnd = DateTime(now.year, now.month + 1);
+    query.where(_db.billingPeriods.dueDate.isSmallerThanValue(currentMonthEnd));
     if (contractId != null) {
       query.where(_db.bills.contractId.equals(contractId));
     }

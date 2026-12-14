@@ -139,7 +139,18 @@ class _CsvImportPageState extends ConsumerState<CsvImportPage> {
         setState(() => _busy = false);
         return;
       }
-      final raw = await File(path).readAsString();
+      // P2：GBK/ANSI 编码的 CSV 用 UTF-8 读会得到乱字节（FormatException）
+      // 或乱码表头，明确提示转存 UTF-8，而不是只甩一个底层异常。
+      String raw;
+      try {
+        raw = await File(path).readAsString();
+      } on FormatException {
+        setState(() {
+          _error = '文件不是 UTF-8 编码：请用 Excel 另存为「CSV UTF-8(逗号分隔)」后重试';
+          _busy = false;
+        });
+        return;
+      }
       _consumeCsv(raw);
     } catch (e) {
       setState(() { _error = '读取文件失败：$e'; _busy = false; });
@@ -179,27 +190,54 @@ class _CsvImportPageState extends ConsumerState<CsvImportPage> {
       final contracts = await (db.select(db.contracts)
             ..where((t) => t.status.equalsValue(ContractDbStatus.active)))
           .get();
+      // P2 #14：预览单价与写入侧（_writeMeterEvents.unitPriceOf）统一为
+      // 「账期月末生效价，无则取最早一条」，不再取最新价——调价历史行预览金额
+      // 才不会与实际写入金额对不上。
+      List<PriceHistoryData>? contractPrices;
       for (final c in contracts) {
         final ph = await (db.select(db.priceHistory)
               ..where((t) => t.contractId.equals(c.id)))
             .get();
         if (ph.isNotEmpty) {
-          final latest = ph.reduce((a, b) =>
-              a.effectiveFrom.isAfter(b.effectiveFrom) ? a : b);
+          final sorted = [...ph]
+            ..sort((a, b) => a.effectiveFrom.compareTo(b.effectiveFrom));
           _contractId ??= c.id; // 真机 bug：此处必须回填合同 id，否则写入步空指针
-          _waterPrice = latest.waterUnitPrice;
-          _elecPrice = latest.elecUnitPrice;
+          contractPrices = sorted;
+          _waterPrice = sorted.last.waterUnitPrice;
+          _elecPrice = sorted.last.elecUnitPrice;
           break;
         }
       }
+      // 每行按其月份取生效价（effectiveFrom <= 月末的最近一条，无则最早）
+      (double, double) priceForMonth(DateTime month) {
+        final prices = contractPrices;
+        if (prices == null || prices.isEmpty) {
+          return (_waterPrice, _elecPrice);
+        }
+        final monthEnd = DateTime(month.year, month.month + 1, 0, 23, 59, 59);
+        final effective = prices
+            .where((p) => !p.effectiveFrom.isAfter(monthEnd))
+            .toList();
+        final picked = effective.isNotEmpty ? effective.last : prices.first;
+        return (picked.waterUnitPrice, picked.elecUnitPrice);
+      }
       final rows = <ImportRow?>[];
       for (var i = 0; i < _parsed!.rows.length; i++) {
+        final cells = _parsed!.rows[i];
+        final monthIdx = _cols!['month'];
+        final rowMonth = monthIdx != null && monthIdx < cells.length
+            ? parseImportMonth(cells[monthIdx])
+            : null;
+        final (rowWaterPrice, rowElecPrice) =
+            rowMonth == null ? (_waterPrice, _elecPrice) : priceForMonth(rowMonth);
         rows.add(svc.rowFromCsvRow(
           cols: _cols!,
-          cells: _parsed!.rows[i],
-          sourceLine: i + 2, // 1-based 行号（+表头）
-          waterPrice: _waterPrice,
-          elecPrice: _elecPrice,
+          cells: cells,
+          sourceLine: i < _parsed!.sourceLines.length
+              ? _parsed!.sourceLines[i]
+              : i + 2, // 1-based 物理行号（含表头/空行/引号内换行偏移）
+          waterPrice: rowWaterPrice,
+          elecPrice: rowElecPrice,
         ));
       }
       final keys = _contractId == null
@@ -346,8 +384,54 @@ class _CsvImportPageState extends ConsumerState<CsvImportPage> {
           );
         }),
         const SizedBox(height: 8),
-        Text('共 ${_parsed!.rows.length} 行数据；单价折算按合同当前价：水 $_waterPrice 元/m³ · 电 $_elecPrice 元/kWh',
-            style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
+        // P2：列出被多个语义列同时命中的表头（如「网费说明」同时命中固定费与备注），
+        // 首命中会占用该列，另一列会静默变 0——明确提示让用户改表头。
+        () {
+          final usage = <int, List<String>>{};
+          names.forEach((key, label) {
+            final idx = cols[key];
+            if (idx != null) usage.putIfAbsent(idx, () => []).add(label);
+          });
+          final dup = usage.entries.where((e) => e.value.length > 1).toList();
+          if (dup.isEmpty) return const SizedBox.shrink();
+          return Container(
+            padding: const EdgeInsets.all(10),
+            margin: const EdgeInsets.only(bottom: 10),
+            decoration: BoxDecoration(
+              color: const Color(0xFF3A2A17),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Text(
+              '以下表头被多列同时识别，仅第一项生效：${dup.map((e) => "${_parsed!.headers[e.key]} → ${e.value.join("、")}").join("；")}。如需分列请改表头。',
+              style: const TextStyle(color: Color(0xFFFFD479), fontSize: 12),
+            ),
+          );
+        }(),
+        // P2：列出完全未被识别的表头，防止「电网费」之类列名被静默丢弃。
+        () {
+          final used = cols.values.toSet();
+          final unknown = <String>[];
+          for (var i = 0; i < _parsed!.headers.length; i++) {
+            if (!used.contains(i) && _parsed!.headers[i].isNotEmpty) {
+              unknown.add(_parsed!.headers[i]);
+            }
+          }
+          if (unknown.isEmpty) return const SizedBox.shrink();
+          return Container(
+            padding: const EdgeInsets.all(10),
+            margin: const EdgeInsets.only(bottom: 10),
+            decoration: BoxDecoration(
+              color: const Color(0xFF2A2A2A),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Text('未识别的表头（将忽略）：${unknown.join("、")}',
+                style: const TextStyle(color: Colors.grey, fontSize: 12)),
+          );
+        }(),
+        Text(
+          '共 ${_parsed!.rows.length} 行数据；用量列按各行账期生效价折算'
+          '（当前合同价：水 $_waterPrice 元/m³ · 电 $_elecPrice 元/kWh）',
+          style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
       ],
     );
   }
@@ -533,12 +617,17 @@ class _ManualEntryPageState extends ConsumerState<ManualEntryPage> {
   /// 实时合计（用量有值且金额为空 → 按单价折算）
   int get _estimateTotal {
     final rent = parseImportAmount(_rentCtrl.text) ?? 0;
-    final wFee = int.tryParse(_wFeeCtrl.text) != null
-        ? parseImportAmount(_wFeeCtrl.text)
-        : _calcFromUsage(_wUsageCtrl.text, _waterPrice);
-    final eFee = int.tryParse(_eFeeCtrl.text) != null
-        ? parseImportAmount(_eFeeCtrl.text)
-        : _calcFromUsage(_eUsageCtrl.text, _elecPrice);
+    // P2：与 _save 同口径——金额非空且可解析（支持小数/千分位）就用它，
+    // 否则按用量×单价折算。原用 int.tryParse 会把 "2600.5" 判为无效而漏算。
+    int? feeFrom(String feeText, String usageText, double price) {
+      if (feeText.trim().isNotEmpty) {
+        final parsed = parseImportAmount(feeText);
+        if (parsed != null) return parsed;
+      }
+      return _calcFromUsage(usageText, price);
+    }
+    final wFee = feeFrom(_wFeeCtrl.text, _wUsageCtrl.text, _waterPrice);
+    final eFee = feeFrom(_eFeeCtrl.text, _eUsageCtrl.text, _elecPrice);
     final fixed = parseImportAmount(_fixedCtrl.text) ?? 0;
     return rent + (wFee ?? 0) + (eFee ?? 0) + fixed;
   }
