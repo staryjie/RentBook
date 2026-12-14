@@ -10,7 +10,9 @@ import 'package:go_router/go_router.dart';
 import 'package:drift/drift.dart' show Value;
 
 import '../../core/money.dart';
+import '../../core/notification_service.dart';
 import '../../data/app_database.dart';
+import '../../data/reminder_repository.dart';
 import '../../domain/period_mode.dart';
 import '../../providers/providers.dart';
 import 'payment_day_picker.dart';
@@ -189,6 +191,15 @@ class _ContractEditPageState extends ConsumerState<ContractEditPage> {
               effectiveFrom: next,
             );
       }
+      // 合同新建/改租期/改交租日后，账期与交租日已变，必须重排提醒，
+      // 否则已结束合同仍提醒、改期后仍按旧日期提醒。
+      final granted = await NotificationService.instance.hasPermission();
+      await rescheduleReminders(
+        db: db,
+        billing: ref.read(billingRepositoryProvider),
+        reminder: ref.read(reminderRepositoryProvider),
+        granted: granted,
+      );
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(

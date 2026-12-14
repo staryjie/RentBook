@@ -16,6 +16,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../core/money.dart';
+import '../../core/notification_service.dart';
 import '../../core/theme.dart';
 import '../../core/palette.dart';
 import '../../data/app_database.dart';
@@ -1182,6 +1183,10 @@ class _PaySheetState extends ConsumerState<_PaySheet> {
                       final repo = ref.read(billingRepositoryProvider);
                       await repo.markPaid(widget.billId,
                           payMethod: _method, paidAmountCents: paidCents);
+                      // 标记已交后立即取消本账单所有 pending 通知，
+                      // 阻止已排的提前/逾期提醒在已交后继续送达。
+                      await NotificationService.instance
+                          .cancelForBill(widget.billId);
                       // F-17：截图拷入 Documents/photos/ 并回写凭证路径
                       if (_proof != null) {
                         final docs = await getApplicationDocumentsDirectory();

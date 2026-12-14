@@ -14,9 +14,11 @@ import 'package:file_picker/file_picker.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../core/money.dart';
+import '../../core/notification_service.dart';
 import '../../core/theme.dart';
 import '../../core/palette.dart';
 import '../../data/app_database.dart';
+import '../../data/reminder_repository.dart';
 import '../../domain/attachment.dart';
 import '../../domain/contract.dart';
 import '../../domain/payment_day.dart';
@@ -2078,6 +2080,15 @@ class _EndSheetState extends ConsumerState<_EndSheet> {
             depositReturnedCents: returned,
             depositNote: _note.text.trim().isEmpty ? null : _note.text.trim(),
           );
+      // 结束后合同不再生成账期，必须清掉该合同所有 pending 提醒，
+      // 否则已结束合同仍会在交租日照常提醒。
+      final granted = await NotificationService.instance.hasPermission();
+      await rescheduleReminders(
+        db: ref.read(appDatabaseProvider),
+        billing: ref.read(billingRepositoryProvider),
+        reminder: ref.read(reminderRepositoryProvider),
+        granted: granted,
+      );
       if (mounted) {
         Navigator.pop(context);
         ScaffoldMessenger.of(context).showSnackBar(
