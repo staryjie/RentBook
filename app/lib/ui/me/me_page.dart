@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/build_info.dart';
 import '../../core/palette.dart';
 import '../../core/theme.dart';
 import '../../data/settings_repository.dart';
@@ -322,7 +323,7 @@ class _MePageState extends ConsumerState<MePage> {
                     ref.read(themeModeProvider.notifier).set(m);
                   }),
                   const _InfoRow(label: '语言', value: '简体中文'),
-                  const _InfoRow(label: '版本', value: 'RentBook 0.1.0'),
+                  _InfoRow(label: '版本', value: buildVersionLabel),
                 ]),
               ],
             ),
