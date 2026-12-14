@@ -7,6 +7,27 @@ void main() {
     return DateTime(p[0], p[1], p[2]);
   }
 
+  group('isAbnormalUsage（F43：异常提示三口径）', () {
+    test('无历史也能兜底：4000→40000 用量 36000 命中绝对阈值', () {
+      expect(isAbnormalUsage(36000, null, null, 2000), isTrue,
+          reason: '上次反馈 40000 没提示——无历史时必须靠绝对阈值兜底');
+    });
+    test('上期用量×1.15', () {
+      // absolute 设很大以排除绝对阈值干扰，只验证 last×1.15 这一条口径
+      expect(isAbnormalUsage(5000, null, 4000, 100000), isTrue,
+          reason: '5000 > 上期4000×1.15=4600，应命中');
+      expect(isAbnormalUsage(4200, null, 4000, 100000), isFalse,
+          reason: '4200 < 4600 且未超绝对阈值，不应提示');
+    });
+    test('近3期均值×1.5', () {
+      expect(isAbnormalUsage(9000, 5000, null, 2000), isTrue);
+    });
+    test('无用量不提示；低于阈值不提示', () {
+      expect(isAbnormalUsage(null, 5000, 4000, 2000), isFalse);
+      expect(isAbnormalUsage(100, 5000, null, 2000), isFalse);
+    });
+  });
+
   group('billableUsage（F39：读数回退从 0 起算）', () {
     test('常规：读数 >= 基线 → 差值', () {
       expect(billableUsage(28, 18), 10);

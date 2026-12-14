@@ -183,6 +183,33 @@ void main() {
       await settleAndUnmount(tester);
     });
   });
+  group('录读数 → 换表登记 入口（F43 push 保栈）', () {
+    testWidgets('点击换表引导文案后 push（可返回录读数页，不清栈）', (tester) async {
+      final id = await seedActiveContract();
+      final router = buildRouter();
+      await tester.pumpWidget(scopedRouterHost(router));
+      await tester.pumpAndSettle();
+
+      router.go('/bills/meter/$id');
+      await tester.pumpAndSettle();
+
+      final link = find.text('🔁 换了新表？点此登记底数，读数才准确 ›',
+          skipOffstage: false);
+      await tester.ensureVisible(link);
+      await tester.pumpAndSettle();
+      await tester.tap(link, warnIfMissed: false);
+      await tester.pumpAndSettle();
+
+      expect(router.state.uri.toString(), '/contracts/$id/meter-replace');
+      // push 保栈：换表页有返回箭头，点击后回到录读数页
+      expect(find.byTooltip('返回'), findsOneWidget);
+      await tester.tap(find.byTooltip('返回'));
+      await tester.pumpAndSettle();
+      expect(router.state.uri.toString(), '/bills/meter/$id');
+
+      await settleAndUnmount(tester);
+    });
+  });
 }
 
 /// 测试用主题 notifier：不读写 SharedPreferences，避免插件缺失异常。

@@ -8,9 +8,13 @@ import 'package:path/path.dart' as p;
 ///
 /// 在照片底部绘制半透明黑条，写入两行水印：
 /// - 时间行：`yyyy-MM-dd HH:mm`（不可关闭）
-/// - 读数行：`W 1086.4 m³` / `E 4521.3 kWh`（数字行为主；arial 位图字体不含中文，
-///   故标签用 W/E 代替 水/电）
+/// - 读数行：`W 1086.4 m3` / `E 4521.3 kWh`（数字行为主；arial 位图字体不含中文，
+///   也不含上标 ³，故标签用 W/E、单位用 m3）
 /// 位置水印默认关闭（隐私），本期不实现 GPS。
+///
+/// F43：字号按图片宽度自适应——位图字体 arial14 在 1600px 宽的原图上
+/// 缩到 168px 预览时不足 2px，用户完全看不见。按宽度选 arial14/24/48，
+/// 保证缩略图上水印仍可读。
 class PhotoWatermarkService {
   final Directory Function() photosDirResolver;
 
@@ -51,12 +55,19 @@ class PhotoWatermarkService {
       throw ArgumentError('无法解码图片（仅支持 JPEG/PNG）');
     }
     final timeLine = _formatTime(takenAt);
-    // 位图字体：arial14 无中文，标签用 W/E；时间行数字 + '-' + ':' 均可绘制。
-    final font = img.arial14;
-    final lineH = font.lineHeight + 6;
+    // F43：按原图宽度挑位图字体——宽图用 arial48，避免缩略后字小到看不见。
+    // arial 位图字体只有 14/24/48 三档，均不含中文，标签用 W/E、单位用 m3。
+    final img.BitmapFont font = decoded.width >= 1200
+        ? img.arial48
+        : decoded.width >= 640
+            ? img.arial24
+            : img.arial14;
+    final lineH = font.lineHeight + 8;
     final lines = readingLine == null ? [timeLine] : [timeLine, readingLine];
-    final barH = lines.length * lineH + 18;
-    final barTop = (decoded.height - barH).clamp(0, decoded.height);
+    final barH = lines.length * lineH + 20;
+    // 黑条至少 72px 高，保证 96px 缩略图上仍能看到水印条
+    final safeBarH = barH < 72 ? 72 : barH;
+    final barTop = (decoded.height - safeBarH).clamp(0, decoded.height);
 
     // 半透明黑条（image 4.x：fillRect(Image, color:, ...)）
     img.fillRect(decoded,
@@ -84,11 +95,12 @@ class PhotoWatermarkService {
 
 /// 水印读数行构造（W/E 标签规避位图字体无中文的限制）。
 ///
-/// [kind] 'w' 水表 / 'e' 电表；[reading] 表读数；[unit] m³ / kWh。
+/// [kind] 'w' 水表 / 'e' 电表；[reading] 表读数；[unit] m3 / kWh。
 String buildReadingLine(String kind, double reading, String unit) {
   final label = kind == 'w' ? 'W' : 'E';
+  final safeUnit = unit.replaceAll('³', '3'); // 位图字体无上标 ³
   final text = reading % 1 == 0
       ? reading.toStringAsFixed(0)
       : reading.toStringAsFixed(1);
-  return '$label $text $unit';
+  return '$label $text $safeUnit';
 }

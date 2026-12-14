@@ -838,7 +838,8 @@ class _MeterCard extends StatelessWidget {
                             children: [
                               Image.file(
                                 File(m.photoPath!),
-                                fit: BoxFit.cover,
+                                // F43：cover 会裁掉底部烘焙水印条，改 contain 完整显示
+                                fit: BoxFit.contain,
                                 errorBuilder: (_, __, ___) => Container(
                                   color: appPalette(
                                       context, PaletteSlot.chipBg),

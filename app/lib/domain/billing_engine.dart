@@ -25,6 +25,16 @@ import 'period_mode.dart';
 double billableUsage(double reading, double baseline) =>
     reading >= baseline ? reading - baseline : reading;
 
+/// 异常用量判定（F43，供录入页实时提示复用，纯函数可单测）：
+/// 命中任一即提示（只提示不拦截）：
+/// 1) 近 3 期均值 ×1.5（有历史时） 2) 上期用量 ×1.15 3) 绝对阈值兜底
+bool isAbnormalUsage(double? usage, double? avg3, double? last, double absolute) {
+  if (usage == null) return false;
+  if (avg3 != null && avg3 > 0 && usage > avg3 * 1.5) return true;
+  if (last != null && last > 0 && usage > last * 1.15) return true;
+  return usage > absolute;
+}
+
 /// 账期区间（periodStart 00:00 ~ periodEnd 24:00）
 class PeriodRange {
   PeriodRange({

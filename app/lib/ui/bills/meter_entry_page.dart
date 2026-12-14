@@ -22,7 +22,7 @@ import '../../core/theme.dart';
 import '../../core/palette.dart';
 import '../../data/app_database.dart';
 import '../../data/billing_repository.dart';
-import '../../domain/billing_engine.dart' show billableUsage;
+import '../../domain/billing_engine.dart' show billableUsage, isAbnormalUsage;
 import '../../providers/providers.dart';
 
 /// 录读数页
@@ -286,8 +286,9 @@ class _MeterEntryPageState extends ConsumerState<MeterEntryPage> {
         const SizedBox(height: 10),
         Center(
           child: GestureDetector(
-            // 原型换表引导文案：点击直达换表登记页（不再让用户自己找入口）
-            onTap: () => context.go('/contracts/${widget.contractId}/meter-replace'),
+            // F43：push 保留导航栈——从录读数页进入换表登记，保存/返回后
+            // 回到录读数页（go 会清栈，只能 fallback 到合同详情）
+            onTap: () => context.push('/contracts/${widget.contractId}/meter-replace'),
             behavior: HitTestBehavior.opaque,
             child: const Padding(
               padding: EdgeInsets.symmetric(vertical: 4, horizontal: 8),
@@ -495,8 +496,15 @@ class _MeterEntryPageState extends ConsumerState<MeterEntryPage> {
       );
       if (x == null) return;
       final bytes = await x.readAsBytes();
+      // F43：预览即叠加「时间 + 当前读数」两行水印（读数框已有值），
+      // 让用户拍照后立即看到完整水印效果；保存时再对原图重新烘焙同款水印。
+      final reading = _parse(kind == 'w' ? _waterCtrl.text : _elecCtrl.text);
+      final unit = kind == 'w' ? 'm3' : 'kWh';
       final preview = _wm.overlayWatermark(
-          Uint8List.fromList(bytes), DateTime.now(), null);
+        Uint8List.fromList(bytes),
+        DateTime.now(),
+        reading == null ? null : buildReadingLine(kind, reading, unit),
+      );
       setState(() {
         if (kind == 'w') {
           _waterPhoto = Uint8List.fromList(bytes);
@@ -831,20 +839,15 @@ class _PreviewCard extends StatelessWidget {
     final waterCost = waterUsage != null ? (waterUsage * waterPrice * 100).round() : null;
     final elecCost = elecUsage != null ? (elecUsage * elecPrice * 100).round() : null;
     final total = (waterCost ?? 0) + (elecCost ?? 0);
-    // F-34/F-35：异常提示三口径，命中任一即提示（只提示不拦截，用户二次确认后照记）：
+    // F-34/F-35/F43：异常提示三口径（命中任一即提示，只提示不拦截，用户二次确认后照记）：
     //   1) 近 3 期均值 ×1.5（有历史时）
     //   2) 上期用量 ×1.15（测试清单口径）
     //   3) 绝对阈值：水单月 >200 m³ / 电单月 >2000 kWh（无任何历史时的兜底）
-    bool abnormal(double? usage, double? avg3, double? last, double absolute) {
-      if (usage == null) return false;
-      if (avg3 != null && avg3 > 0 && usage > avg3 * 1.5) return true;
-      if (last != null && last > 0 && usage > last * 1.15) return true;
-      return usage > absolute;
-    }
+    // 判定逻辑抽到 domain/billing_engine.dart::isAbnormalUsage，便于单测回归。
     final waterAbnormal =
-        abnormal(waterUsage, waterAvg3, waterLastUsage, 200);
+        isAbnormalUsage(waterUsage, waterAvg3, waterLastUsage, 200);
     final elecAbnormal =
-        abnormal(elecUsage, elecAvg3, elecLastUsage, 2000);
+        isAbnormalUsage(elecUsage, elecAvg3, elecLastUsage, 2000);
 
     String arrow(double? last, double? now) =>
         (last != null && now != null) ? '${_fmt(last)} → ${_fmt(now)}' : '—';
